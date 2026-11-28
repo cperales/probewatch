@@ -39,7 +39,7 @@ their verified prologues.
 | `spp_connected_handler` | `0x12032e64` | `0x12032e64`–`0x12032ed7` | high | logs `'Spp connected:channel=%d'`; stores the channel byte; registers `'spp_connect'` with event `0x0e` |
 | `spp_disconnected_handler` | `0x12032f28` | `0x12032f28`–`0x12032f9b` | high | logs `'Spp disconnected_channel:%d'`; registers `'spp_disconnect'` with event `0x0e` |
 | `spp_ble_thread_init` | `0x120362a0` | `0x120362a0`–`0x120362ff` | high | name `'spp_ble_d'`, 4 KB stack, priority 20; entry word `0x120362a1` stored at `0x1249a42c` |
-| `channel_msh_command` | `0x12049a78` | `0x12049a78`–`0x12049ba3` | high | MSH probe/read/enable/disable; debug console, not the production path |
+| `__cmd_adc` | `0x12049a78` | `0x12049a78`–`0x12049ba3` | high | MSH command `adc`; subcommands `probe`/`read`/`enable`/`disable` |
 | `protobuf_queue_init` | `0x1203311c` | `0x1203311c`–`0x1203317b` | high | creates `protobuf_preprocess_queue` (4 B × `0x50`) and the `mi_pb` thread (`0x5000` stack, priority 19) |
 | `protobuf_dispatch_thread` | `0x12258624` | `0x12258624`–`0x12258bb3` | high | `rt_mq_recv(q,&msg,4,-1)` then TBH jump tables on u16 type (0..10) and u16 subtype (`0xc402`..`0xc427`); entry word stored at `0x120331b8` |
 | `l2_channel_dispatcher` | `0x1215a9c8` | `0x1215a9c8`–`0x1215aaa9` | high | switch on channel 1..7 routing PB/MASS/OTA/NETWORK; SAR string table at `0x1215aab0` |
@@ -60,8 +60,8 @@ their verified prologues.
 - `login_fsm_timer_arm`, `hkdf_auth_call` and `hkdf_bind_call` are **call sites** inside
   `FUN_12003a74` (login FSM state handler) and `FUN_1212af24` (bind routine); they are not
   exported as functions.
-- `channel_msh_command`: the earlier entry `0x12049a80` was 8 bytes into the prologue; the
-  function starts at `0x12049a78` (`push {r4-r8,lr}`).
+- `__cmd_adc` (earlier misnamed `channel_msh_command`): entry was corrected from `0x12049a80`
+  (8 bytes into the prologue) to `0x12049a78` (`push {r4-r8,lr}`).
 - `app_preprocess_thread_entry` is the **second dispatch** for type 2 (`0xc600 + subtype`,
   confirmed end-to-end in [ota.md](ota.md)).
 

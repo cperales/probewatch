@@ -85,6 +85,22 @@ confirmed path to the pinmux handler is the UART MSH command `cmd_dbguart2jlink`
 in [commands-tested.md](commands-tested.md); the symbol is in
 [firmware-symbols-lcpu.md](firmware-symbols-lcpu.md#symbols).
 
+The MSH shell is RT-Thread **finsh**, a serial console, not a Bluetooth bearer: its command
+table at `0x49b4d0` holds 174 entries `{name, description, handler}` (dumped read-only from
+`image1` [fw 2.2.111]). `cmd_dbguart2jlink` is entry 18 at `0x49b5a8`
+(`__cmd_dbguart2jlink`, "Switch debug uart to jlink", handler `0x120fc091` →
+`app_setting_dlvp_set_jlink_uart_switch`). The nearby `adc` entry (`0x49bc14`, "adc function")
+is the function earlier misnamed `channel_msh_command` (`0x12049a78`): its subcommands are
+`probe`/`read`/`enable`/`disable`, not a "channel" transport. Neither command is reachable
+over SPP — the L2 dispatcher routes only channels 1–7 to PB/MASS/OTA/NETWORK
+([lcpu.md](lcpu.md)); the shell is the debug UART that `cmd_dbguart2jlink` itself re-pins.
+
+Read-only type 13 (factory/self-check/debug) probes over authenticated SPP channel 1 on
+2.2.111 [hw 2.2.111 2026-11-28] confirm no debug path reaches the shell: `13/6` device mode get
+answers and `13/0` factory mode is silent, while `13/2` log dump and `13/11` debug packet
+return `status: 1` (rejected); none dispatches into the finsh table. The command catalogue is
+in [commands-internal.md](commands-internal.md#type-13--factory-self-check-and-debug).
+
 ## Battery and state readings
 
 | Reading | Source |
