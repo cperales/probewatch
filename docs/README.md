@@ -20,7 +20,7 @@ short contract. `make sizes` tracks their cost (~3.8 bytes/token).
 | [channels.md](channels.md) | 7 KB | Channels 2 and 5: capture method, trigger matrix, analysis, findings |
 | [apk-analysis.md](apk-analysis.md) | 4 KB | Official app: provenance, where the protocol lives, what it gave |
 | [ota.md](ota.md) | 8 KB | Official app's firmware update: version check, download, channel-6 protocol |
-| [mass-channel.md](mass-channel.md) | 8 KB | Channel 2 (`ota_type = 2`): `DataUpload` handshake, chunk framing, watch receiver, read-only open results |
+| [mass-channel.md](mass-channel.md) | 7 KB | Channel 2 (`ota_type = 2`): `DataUpload` handshake, chunk framing, watch receiver, read-only open results |
 | [firmware.md](firmware.md) | 8 KB | The watch package: two images (HCPU/LCPU), unpacking, DFU, load map |
 | [sound-alarms.md](sound-alarms.md) | 7 KB | Sound: DAC volume, the 1 kHz tone routine, the alert popup dispatch |
 | [alarm-scheduler.md](alarm-scheduler.md) | 8 KB | The `alarmsvc` list scan, the RTC `SET_ALARM` path, the internal message router |
@@ -31,6 +31,7 @@ short contract. `make sizes` tracks their cost (~3.8 bytes/token).
 | [firmware-symbols-lcpu.md](firmware-symbols-lcpu.md) | 8 KB | LCPU symbol table: load map, caveat, addresses, call sites |
 | [lcpu.md](lcpu.md) | 6 KB | LCPU firmware: SPP/protobuf/mass code, load map, login FSM |
 | [audio.md](audio.md) | 6 KB | HFP audio, SCO quirks, verification, workarounds |
+| [watchface-installers.md](watchface-installers.md) | 7 KB | What each non-firmware install surface verifies: built-in faces, dynamic-app, AIShan, Wear OS, RPK apps |
 | [firmware-upstreams.md](firmware-upstreams.md) | 2 KB | Firmware build bases, published facts and the reuse boundary |
 
 ## Sources

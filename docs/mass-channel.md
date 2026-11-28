@@ -13,7 +13,8 @@ Source: tagged per line — `[apk 9.8.348i]` for the app, `[fw 2.2.111]` for the
 
 A transfer is a channel-1 protobuf handshake that *arms* the receiver, then the raw file
 bytes streamed over channel 2. Channel 2 carries no application framing of its own — the
-payload is the SiFli package itself.
+payload is the SiFli package itself. Watchface and dynamic-app installers use the same
+path; their verification gates are in [watchface-installers.md](watchface-installers.md).
 
 ### Control handshake (channel 1, protobuf)
 
@@ -37,8 +38,8 @@ The firmware update additionally sends `Command{type=2, subtype=5}` first
 
 `[apk 9.8.348i]` `RunningMassManager.sendMassData` → `massCall(massId, 104, data,
 needResponse=false, …)`. `TaskQueueV2` maps internal type 104 → SPP **channel 2**; its
-`needEncrypt` is only `101`/`112`, so mass uses opcode **1 (`OP_WRITE`, plaintext)**, not the
-encrypted opcode 2. `SppTaskQueueV1` agrees. So a chunk is: channel 2, opcode 1, payload =
+`needEncrypt` is only `101`/`112`, so mass uses opcode **1 (`OP_WRITE`, plaintext)**, not
+the encrypted opcode 2. `SppTaskQueueV1` agrees. A chunk is: channel 2, opcode 1, payload =
 raw package bytes, no response expected (the L1 ARQ still ACKs, delayed — [arq.md](arq.md)).
 `segmentLength` is caller-provided and bounded by `DataUploadAck.chunkSize`.
 
@@ -73,7 +74,7 @@ ever sent (no payload began `ad ef cd af`), no file chunk ever pushed; captures 
 | ARQ burst: 5× `2/1` back-to-back | seq increments, cumulative L1 ACKs, no NAK, no window stall |
 | `22/0` `dataUpload{dataUploadRequest{type:16}}`, bare (no `md5sum`/`size`), plain **and** encrypted | L1-ACKed, **no `DataUploadAck`** — ACKed-and-ignored, encryption-independent |
 | `22/0` complete: `dataUploadRequest{type:16 size:1024 md5sum:<16 B>}` (watchface) | **`dataUploadAck{errno:0, resumePosition:0, chunkSize:4096}`**, request md5 echoed |
-| `2/5` minimal `system{firmwareInstallRequest{}}` (no version/md5) | L1-ACKed, **no `firmwareInstallResponse`**; the watch neither acted nor was left waiting (a follow-up read was normal) |
+| `2/5` minimal `system{firmwareInstallRequest{}}` (no version/md5) | L1-ACKed, **no `firmwareInstallResponse`**; the watch neither acted nor was left waiting |
 
 So the open is only answered once `DataUploadRequest` carries `size` **and** `md5sum`: a bare
 request is ACKed-and-ignored (like the `OP_READ` on channel 2 in
@@ -82,19 +83,6 @@ request is ACKed-and-ignored (like the `OP_READ` on channel 2 in
 chunk, the watch self-clears when the session ends. Static analysis confirms the low-battery
 rejection: the prepare handler gates on battery ≥ 30 % and rejects below it, and it does not
 compare the `version` string ([ota.md](ota.md#watch-side-prepare-gate)).
-
-The full push was then measured `[hw 2.2.111 2026-11-27]`: `--mass-push` sent the complete
-`2/5` (`version` + `md5`) and got **`status 0`** (battery 89 %), then `22/0`
-`dataUploadRequest{type:32}` got **`errno:0 chunkSize:4096`**, and 8193 B of a deliberately
-**bad-magic** payload (not `ad ef cd af`) streamed on channel 2 as plaintext `OP_WRITE` chunks.
-The watch armed and received it; the header check rejects the bad magic without writing flash,
-and a follow-up read was normal — so the `2/5` `0 ok` code is now confirmed on hardware.
-
-The `.bin` it carries is exactly `header (0xa8) + image0 + image1`, with **no separate
-RSA-2048 signature blob** `[fw 2.2.111]`: the sub-file table (offset 8, ten 16-byte entries)
-ends each entry in a 4-byte field, and the images are the raw HCPU and compressed LCPU streams.
-So the package itself carries only 4-byte per-sub-file values; the signing gate (if enforced)
-is against the flash `sec_configuration` (FCES header), not this file.
 
 ## How the official app sends it
 

@@ -18,8 +18,7 @@ Source: [fw 2.2.111] unless tagged.
 | Local | `secrets/firmware/…bin` (git-ignored) |
 
 Fetched without the account API: Mi Fitness logs the `LatestVersion` object (`fullPackageUrl`,
-`md5`) to `logcat`; the URL is a signed CDN link, so `curl` is enough. The direct-API route is
-`scripts/fetch_firmware_url.py` (needs the `miothealth` cookie, [ota.md](ota.md)).
+`md5`) to `logcat`; the URL is a signed CDN link, so `curl` is enough.
 
 ## What it is
 
@@ -118,7 +117,8 @@ the LCPU contains, and the one probe run so far, is in [lcpu.md](lcpu.md).
 ## Watchface file format
 
 Watchface packages (magic `5A A5 34 12`, a resource table at `0x1C0` of 16-byte
-entries) are reported by Byterialab [ext Byterialab].
+entries) are reported by Byterialab [ext Byterialab]; the watch-side verification is
+in [watchface-installers.md](watchface-installers.md).
 
 ## Update verification
 
