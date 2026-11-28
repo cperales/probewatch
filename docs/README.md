@@ -31,7 +31,7 @@ short contract. `make sizes` tracks their cost (~3.8 bytes/token).
 | [firmware-symbols-lcpu.md](firmware-symbols-lcpu.md) | 8 KB | LCPU symbol table: load map, caveat, addresses, call sites |
 | [lcpu.md](lcpu.md) | 6 KB | LCPU firmware: SPP/protobuf/mass code, load map, login FSM |
 | [audio.md](audio.md) | 6 KB | HFP audio, SCO quirks, verification, workarounds |
-| [watchface-installers.md](watchface-installers.md) | 7 KB | What each non-firmware install surface verifies: built-in faces, dynamic-app, AIShan, Wear OS, RPK apps |
+| [watchface-installers.md](watchface-installers.md) | 5 KB | What each non-firmware install surface verifies: built-in faces, dynamic-app, AIShan, Wear OS, RPK apps |
 | [firmware-upstreams.md](firmware-upstreams.md) | 2 KB | Firmware build bases, published facts and the reuse boundary |
 
 ## Sources
