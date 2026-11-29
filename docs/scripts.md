@@ -5,7 +5,7 @@ src/<script>.py`. Each has a module docstring describing its purpose, prerequisi
 Offline tooling lives in `scripts/` ([Firmware tooling](#firmware-tooling)).
 
 Every script that connects resolves its MAC the same way (`src/watch_secrets.py`): first
-argument, then `$WATCH_MAC`, then the `MAC:` line in the git-ignored `secrets/device.md`.
+argument, then `$WATCH_MAC`, then the `MAC:` line in `secrets/device.md`.
 `watch_secrets.py` is a shared helper, not an entrypoint.
 
 ## Discovery scripts
@@ -78,13 +78,14 @@ uv run python src/xiaomi_client.py [MAC] [--channel 1] [--key-file PATH] [-v]
 | `--payload TEXT` | `text_format` body for a single `--send` |
 | `--ota-require` | Send the read-only OTA `REQUIRE` handshake on channel 6 and decode the reply |
 | `--mass-push PATH` | Push a firmware file over the mass channel (2); `--fw-version VER` sets the prepare version |
+| `--watchface-push PATH` | Install a watchface `.bin` (`4/4` + `22/0` type 16 + `4/5`); `--watchface-id ID` overrides |
 | `--timeout SECONDS` | Per-command wait for a response (default 8) |
 | `--listen SECONDS` | Print unsolicited channel-1 frames for this long after connecting |
 | `--keepalive SECONDS` | During `--listen`, send a read-only query this often |
 | `--capture [PATH]` | Record every frame, both directions, to NDJSON (default `captures/<timestamp>.ndjson`) |
 | `-v` | Verbose: trace every TX/RX frame in hex |
 
-Without `--send`, `--ota-require`, `--mass-push` or `--listen` it only connects and
+Without `--send`, `--ota-require`, `--mass-push`, `--watchface-push` or `--listen` it only connects and
 authenticates. A basic read is `--send 2 2 --send 2 1` (device info, battery); ids in
 [commands.md](commands.md), answers in [commands-tested.md](commands-tested.md).
 
@@ -95,9 +96,8 @@ watch is `ota_type = 2` and updates over the mass channel (2): `--mass-push` dri
 
 ### `src/probe_extra.py`
 
-Extended query set: 20 additional Xiaomi protocol queries in a single authenticated session.
-Queries device settings, workout types, widget configuration, activity data, health stats,
-and more.
+Extended query set: 20 additional Xiaomi protocol queries in a single session.
+Queries device settings, workout types, widget config, activity data, health stats, and more.
 
 ```bash
 uv run python src/probe_extra.py [MAC] [--key-file PATH]
@@ -105,8 +105,8 @@ uv run python src/probe_extra.py [MAC] [--key-file PATH]
 
 Each entry is a read-only status request (`Command(type, subtype)` with no payload): camera
 remote status, password status, raise-to-wake, DND status, workout types, widget screens,
-heart-rate settings, vitality score, real-time stats, and more. `find-device` is the one
-side effect — it makes the watch ring — so it stays last in the list.
+heart-rate settings, vitality score, real-time stats, and more. `find-device` makes the
+watch ring, so it stays last.
 
 ### `src/decode_capture.py`
 
@@ -126,8 +126,7 @@ trigger matrix.
 
 ### `src/audio_test.py`
 
-Hands-Free Profile (HFP) audio test: play beeps, record from the watch mic, or loopback
-(record then play back).
+Hands-Free Profile (HFP) audio test: play beeps, record from the watch mic, or loopback.
 
 ```bash
 uv run python src/audio_test.py beep
@@ -141,7 +140,7 @@ uv run python src/audio_test.py loopback [-s 5]
 | `record` | Record from watch mic → `recordings/watch_mic_<timestamp>.wav` |
 | `loopback` | Record then play back on the watch |
 
-See [audio.md](audio.md) for SCO transport quirks and verification methods.
+See [audio.md](audio.md) for SCO transport quirks and verification.
 
 ## Probing scripts
 

@@ -4,6 +4,7 @@ These tests exercise the pure-logic functions in xiaomi_client.py without
 any Bluetooth hardware or network access.
 """
 
+import hashlib
 import struct
 import time
 
@@ -1145,9 +1146,12 @@ class TestARQStateMachine:
 
 from xiaomi_client import (  # noqa: E402
     MASS_UPLOAD_FIRMWARE,
+    MASS_UPLOAD_WATCHFACE,
     mass_chunks,
     mass_prepare_command,
     mass_upload_command,
+    watchface_preinstall_bytes,
+    watchface_round_header,
 )
 
 
@@ -1188,6 +1192,11 @@ class TestMassCommands:
     def test_upload_default_type_is_firmware(self):
         cmd = mass_upload_command(b"\x00" * 16, 0)
         assert cmd.dataUpload.dataUploadRequest.type == MASS_UPLOAD_FIRMWARE
+
+    def test_upload_watchface_type(self):
+        cmd = mass_upload_command(b"\x00" * 16, 123, MASS_UPLOAD_WATCHFACE)
+        assert cmd.type == 22 and cmd.subtype == 0
+        assert cmd.dataUpload.dataUploadRequest.type == 16
 
 
 class TestMassPush:
@@ -1266,6 +1275,43 @@ class TestMassPush:
         w.mass_push(b"\x00" * 10, chunk_size=4)
         parsed = [parse_v2(f) for f in sent]
         assert [len(p[2]) - 2 for p in parsed][-3:] == [4, 4, 2]
+
+    def test_watchface_round_header(self):
+        md5 = bytes(range(16))
+        h = watchface_round_header(md5, 9000)
+        assert len(h) == 22
+        assert h[:2] == b"\x00\x10"
+        assert h[2:18] == md5
+        assert struct.unpack_from("<I", h, 18)[0] == 9000
+
+    def test_watchface_preinstall_bytes(self):
+        raw = watchface_preinstall_bytes("120917399999", 247328)
+        assert raw[:4] == b"\x08\x04\x10\x04"
+        cmd = xiaomi_pb2.Command()
+        cmd.ParseFromString(raw)
+        assert cmd.type == 4 and cmd.subtype == 4
+        start = cmd.watchface.watchfaceInstallStart
+        assert start.id == "120917399999"
+        assert start.size == 247328
+
+    def test_watchface_push_uses_mass_round_framing(self, monkeypatch):
+        """First chunk: u16 total, u16 index=1, then 00 10 md5 remaining + data."""
+        w, sent = self._make_watch()
+        monkeypatch.setattr(w, "wait_for", self._fake_wait_for())
+        data = bytes([0xAB]) * 9000
+        md5 = hashlib.md5(data).digest()
+        w.watchface_push(data)
+        parsed = [parse_v2(f) for f in sent]
+        assert parsed[0][2][0] & 0x0F == CH_PROTOBUF
+        chunks = [p[2][2:] for p in parsed if (p[2][0] & 0x0F) == CH_DATA]
+        total = (9000 + 22 + 4 + 4091) // 4092
+        assert len(chunks) == total
+        assert chunks[0][:4] == struct.pack("<HH", total, 1)
+        assert chunks[0][4:6] == b"\x00\x10"
+        assert chunks[0][6:22] == md5
+        assert struct.unpack_from("<I", chunks[0], 22)[0] == 9000
+        assert chunks[0][26:] == data[: 4092 - 22]
+        assert w.l2_channel == 1
 
     def test_aborts_on_ack_errno(self, monkeypatch):
         w, sent = self._make_watch()

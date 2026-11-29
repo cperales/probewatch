@@ -116,9 +116,10 @@ the LCPU contains, and the one probe run so far, is in [lcpu.md](lcpu.md).
 
 ## Watchface file format
 
-Watchface packages (magic `5A A5 34 12`, a resource table at `0x1C0` of 16-byte
-entries) are reported by Byterialab [ext Byterialab]; the watch-side verification is
-in [watchface-installers.md](watchface-installers.md).
+Watchface packages (magic `5A A5 34 12`) carry a `0x1C0` resource table of 16-byte
+`{type, flags, offset, size}` u32 entries; images start
+`[0x28][format][flags u16][width u16][height u16]`. Header fields and the install flow:
+[watchface-installers.md](watchface-installers.md#format-measured).
 
 ## Update verification
 
