@@ -131,6 +131,8 @@ Rules when extending it:
   `ROOT = Path(__file__).resolve().parent.parent`; never hardcode absolute paths.
 - Reuse protocol code by importing a sibling module (`from xiaomi_client import XiaomiWatch`),
   not by copying.
+- Keep a Python file under ~1,000 lines (a should, not a must). Past that size, prefer
+  splitting the layer into a sibling module, so the code can move into a real library later.
 - `print()` with f-strings, `.hex()` for bytes; no logging framework.
 - Double quotes, 4-space indent, 100 columns (`ruff` enforces it; `E501` is ignored). Comment
   protocol facts a reader cannot infer, not what the next line does.
