@@ -36,27 +36,44 @@ Legacy usage (hardcoded queries):
 from __future__ import annotations
 
 import argparse
-import ctypes
 import errno
 import hashlib
 import hmac
 import json
 import locale
 import os
-import secrets
-import select
-import socket
 import struct
 import sys
 import time
 import zlib
 from pathlib import Path
 
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 from google.protobuf import text_format
 
+from spp_crypto import Session, hmac_sha256
 from spp_log import is_verbose, log, set_verbose
+from spp_wire import (
+    CH_DATA,
+    CH_OTA,
+    CH_PROTOBUF,
+    CHANNEL_NAMES,
+    OP_READ,
+    OP_WRITE,
+    OP_WRITE_ENC,
+    SESSION_START,
+    SPP_CHANNEL,
+    T_ACK,
+    T_DATA,
+    T_NACK,
+    T_SESSION,
+    V1_VERSION_REQUEST,
+    Rfcomm,
+    crc16_arc,
+    encode_v2,
+    parse_session_config,
+    parse_v1,
+    parse_v2,
+)
 from watch_secrets import resolve_mac
 from xiaomi_protos import wear_account_pb2, xiaomi_pb2
 
@@ -111,189 +128,6 @@ class Capture:
 
     def close(self) -> None:
         self._fh.close()
-
-
-# --------------------------------------------------------------------------- RFCOMM
-# Opened through libc rather than socket.socket: sockaddr_rc keeps the MAC byte-reversed
-# in an explicit, auditable struct, and this path works even on interpreters without
-# socket.AF_BLUETOOTH (CPython builds downloaded by uv have no Bluetooth support).
-AF_BLUETOOTH, BTPROTO_RFCOMM = 31, 3
-
-
-class _SockaddrRc(ctypes.Structure):
-    _fields_ = [
-        ("family", ctypes.c_ushort),
-        ("bdaddr", ctypes.c_ubyte * 6),
-        ("channel", ctypes.c_ubyte),
-    ]
-
-
-class Rfcomm:
-    def __init__(self, mac: str, channel: int, timeout: float = 20):
-        libc = ctypes.CDLL(None, use_errno=True)
-        fd = libc.socket(AF_BLUETOOTH, socket.SOCK_STREAM, BTPROTO_RFCOMM)
-        if fd < 0:
-            raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
-        bd = bytes(reversed(bytes.fromhex(mac.replace(":", ""))))
-        addr = _SockaddrRc(AF_BLUETOOTH, (ctypes.c_ubyte * 6)(*bd), channel)
-        if libc.connect(fd, ctypes.byref(addr), ctypes.sizeof(addr)) != 0:
-            err = ctypes.get_errno()
-            os.close(fd)
-            raise OSError(err, f"RFCOMM connect to {mac} ch{channel}: {os.strerror(err)}")
-        self.fd = fd
-        self.buf = b""
-
-    def send(self, data: bytes):
-        log("TX", data.hex(" "))
-        # A 64 KiB (MPS) frame can exceed what one os.write accepts; write it all.
-        view = memoryview(data)
-        while view:
-            written = os.write(self.fd, view)
-            view = view[written:]
-
-    def fill(self, timeout: float) -> bool:
-        r, _, _ = select.select([self.fd], [], [], timeout)
-        if not r:
-            return False
-        chunk = os.read(self.fd, 4096)
-        if not chunk:
-            raise ConnectionError("watch closed the connection")
-        log("RX", chunk.hex(" "))
-        self.buf += chunk
-        return True
-
-    def close(self):
-        os.close(self.fd)
-
-
-# --------------------------------------------------------------------------- SPP v1 (only the version probe)
-V1_PREAMBLE, V1_EPILOGUE = b"\xba\xdc\xfe", b"\xef"
-# channel 0 (version), flags 0xC0 (flag | needsResponse), len 3, opcode READ, serial 0, plain
-V1_VERSION_REQUEST = (
-    V1_PREAMBLE + bytes([0x00, 0xC0]) + struct.pack("<H", 3) + bytes([0, 0, 0]) + V1_EPILOGUE
-)
-
-
-def parse_v1(buf: bytes):
-    """Return (packet_dict, consumed) or (None, 0) if incomplete."""
-    i = buf.find(V1_PREAMBLE)
-    if i < 0 or len(buf) - i < 11:
-        return None, 0
-    ch, flags, ln = buf[i + 3], buf[i + 4], struct.unpack_from("<H", buf, i + 5)[0]
-    total = 7 + ln + 1
-    if len(buf) - i < total:
-        return None, 0
-    opcode, serial, dtype = buf[i + 7], buf[i + 8], buf[i + 9]
-    payload = buf[i + 10 : i + 7 + ln]
-    return dict(
-        channel=ch & 0x0F, flags=flags, opcode=opcode, serial=serial, dtype=dtype, payload=payload
-    ), i + total
-
-
-# --------------------------------------------------------------------------- SPP v2 framing
-V2_PREAMBLE = b"\xa5\xa5"
-T_NACK, T_ACK, T_SESSION, T_DATA = 0, 1, 2, 3
-
-# Channels (from Gadgetbridge's L2Packet.Channel / ChannelType)
-CH_PROTOBUF, CH_DATA, CH_ACTIVITY = 1, 2, 5
-CH_MASS_VOICE, CH_FILE_SENSOR, CH_OTA = 3, 4, 6
-CH_NETWORK, CH_LYRA, CH_RESEARCH = 7, 8, 9
-
-# Channel name table for display and capture
-CHANNEL_NAMES: dict[int, str] = {
-    1: "PB",
-    2: "MASS",
-    3: "VOICE",
-    4: "SENSOR",
-    5: "FITNESS",
-    6: "OTA",
-    7: "NET",
-    8: "LYRA",
-    9: "RESEARCH",
-}
-
-OP_WRITE, OP_WRITE_ENC, OP_READ = 1, 2, 3
-
-# Sending anything resets the watch's ~20 s idle timer, so a long listen needs a ping.
-KEEPALIVE_COMMAND = (2, 1)  # battery: read-only, cheap, always answered
-
-# Session config captured from the official app (see XiaomiSppPacketV2.SessionConfigPacket)
-SESSION_START = bytes(
-    [
-        1,  # opcode START_SESSION_REQUEST
-        1,
-        0x03,
-        0x00,
-        0x01,
-        0x00,
-        0x00,  # version 1.0.0
-        2,
-        0x02,
-        0x00,
-        0x00,
-        0xFC,  # max packet size 0xfc00
-        3,
-        0x02,
-        0x00,
-        0x20,
-        0x00,  # tx window 32
-        4,
-        0x02,
-        0x00,
-        0x10,
-        0x27,  # send timeout 10000 ms
-    ]
-)
-
-
-def crc16_arc(data: bytes) -> int:
-    crc = 0
-    for b in data:
-        crc ^= b
-        for _ in range(8):
-            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
-    return crc
-
-
-def encode_v2(ptype: int, seq: int, payload: bytes) -> bytes:
-    return (
-        V2_PREAMBLE
-        + struct.pack("<BBHH", ptype & 0x0F, seq & 0xFF, len(payload), crc16_arc(payload))
-        + payload
-    )
-
-
-def parse_v2(buf: bytes):
-    """Return (ptype, seq, payload, consumed) / (None, ..., consumed>0 to skip junk) / None if incomplete."""
-    i = buf.find(V2_PREAMBLE)
-    if i < 0:
-        return (None, 0, b"", len(buf)) if buf else None
-    if len(buf) - i < 8:
-        return None
-    flags_type, seq, ln, crc = struct.unpack_from("<BBHH", buf, i + 2)
-    if len(buf) - i < 8 + ln:
-        return None
-    payload = buf[i + 8 : i + 8 + ln]
-    if crc16_arc(payload) != crc:
-        log(f"bad CRC, skipping frame at {i}")
-        return None, 0, b"", i + 2
-    return flags_type & 0x0F, seq, payload, i + 8 + ln
-
-
-def parse_session_config(payload: bytes) -> dict[int, bytes]:
-    """Parse a SESSION config payload: ``[opcode][type][len u16 LE][value]...``.
-
-    The watch answers SESSION_START with its own limits; config type 3 is TX_WIN, the
-    number of DATA frames it can hold in flight. Sending past it overflows its buffer.
-    """
-    cfg: dict[int, bytes] = {}
-    i = 1  # skip the opcode byte
-    while i + 3 <= len(payload):
-        kind = payload[i]
-        ln = struct.unpack_from("<H", payload, i + 1)[0]
-        cfg[kind] = payload[i + 3 : i + 3 + ln]
-        i += 3 + ln
-    return cfg
 
 
 # --------------------------------------------------------------------------- OTA channel (0x5A framing)
@@ -495,51 +329,11 @@ def watchface_preinstall_bytes(
     return b"\x08\x04\x10\x04\x32" + _varint(len(qyh)) + qyh
 
 
-# --------------------------------------------------------------------------- crypto (XiaomiAuthService)
-def hmac_sha256(key: bytes, msg: bytes) -> bytes:
-    return hmac.new(key, msg, hashlib.sha256).digest()
-
-
-def derive_keys(secret: bytes, phone_nonce: bytes, watch_nonce: bytes) -> bytes:
-    """HKDF-SHA256(salt = phone_nonce||watch_nonce, ikm = secret, info = 'miwear-auth', L = 64)."""
-    prk = hmac_sha256(phone_nonce + watch_nonce, secret)
-    out, t, i = b"", b"", 1
-    while len(out) < 64:
-        t = hmac_sha256(prk, t + b"miwear-auth" + bytes([i]))
-        out += t
-        i += 1
-    return out[:64]
-
-
-class Session:
-    def __init__(self, secret: bytes):
-        self.secret = secret
-        self.phone_nonce = secrets.token_bytes(16)
-        self.enc_key = self.dec_key = self.enc_nonce = self.dec_nonce = None
-        self.encrypted = False
-
-    def set_keys(self, watch_nonce: bytes):
-        k = derive_keys(self.secret, self.phone_nonce, watch_nonce)
-        self.dec_key, self.enc_key = k[0:16], k[16:32]
-        self.dec_nonce, self.enc_nonce = k[32:36], k[36:40]
-
-    def ccm_encrypt(self, data: bytes, counter: int = 0) -> bytes:
-        nonce = self.enc_nonce + struct.pack("<II", 0, counter)
-        return AESCCM(self.enc_key, tag_length=4).encrypt(nonce, data, None)
-
-    @staticmethod
-    def _ctr(key: bytes, data: bytes) -> bytes:  # Xiaomi uses the key itself as IV, per message
-        c = Cipher(algorithms.AES(key), modes.CTR(key)).encryptor()
-        return c.update(data) + c.finalize()
-
-    def encrypt_v2(self, data: bytes) -> bytes:
-        return self._ctr(self.enc_key, data)
-
-    def decrypt_v2(self, data: bytes) -> bytes:
-        return self._ctr(self.dec_key, data)
-
-
 # --------------------------------------------------------------------------- client
+# Sending anything resets the watch's ~20 s idle timer, so a long listen needs a ping.
+KEEPALIVE_COMMAND = (2, 1)  # battery: read-only, cheap, always answered
+
+
 class XiaomiWatch:
     """SPP v2 client with selective-repeat ARQ (window 32, 10 s retransmit).
 
@@ -892,8 +686,8 @@ class XiaomiWatch:
 
     # -- connection steps
     def connect(self):
-        print(f"[1] RFCOMM connect {self.mac} channel 2 (SPP) ...")
-        self.link = Rfcomm(self.mac, 2)
+        print(f"[1] RFCOMM connect {self.mac} channel {SPP_CHANNEL} (SPP) ...")
+        self.link = Rfcomm(self.mac, SPP_CHANNEL)
 
         print("[2] SPP version probe ...")
         self.link.send(V1_VERSION_REQUEST)

@@ -2,7 +2,7 @@
 """Summarise an SPP capture and hunt for a payload format on unknown channels.
 
 Read-only: works offline on the NDJSON written by `xiaomi_client.py --capture`, so it
-never touches the watch. The file protocol and framing come from `xiaomi_client`; this
+never touches the watch. The file protocol and framing come from `spp_wire`; this
 script only describes and guesses.
 
 Two questions it answers per channel: does the payload parse as protobuf (and as which
@@ -23,7 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from xiaomi_client import CH_PROTOBUF, T_DATA  # noqa: E402
+from spp_wire import CH_PROTOBUF, T_DATA  # noqa: E402
 
 KNOWN_CHANNELS = {CH_PROTOBUF: "protobuf"}
 UNKNOWN_CHANNELS = (2, 5)  # CH_DATA, CH_ACTIVITY: never decoded on this device
