@@ -21,7 +21,8 @@ from spp_wire import (
     parse_v1,
     parse_v2,
 )
-from watch_sim import DEFAULT_RESPONSES, WATCH_CONFIG, SocketLink, WatchSim, _v1_response
+from watch_sim import WATCH_CONFIG, SocketLink, WatchSim, _v1_response
+from watch_sim_data import DEFAULT_RESPONSES
 from xiaomi_client import XiaomiWatch
 from xiaomi_protos import xiaomi_pb2
 
