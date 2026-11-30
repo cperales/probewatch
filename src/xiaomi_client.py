@@ -36,8 +36,8 @@ Legacy usage (hardcoded queries):
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
-import hashlib
 import hmac
 import json
 import locale
@@ -45,15 +45,29 @@ import os
 import struct
 import sys
 import time
-import zlib
+from collections.abc import Iterator
 from pathlib import Path
 
 from google.protobuf import text_format
 
+from mass_transfer import mass_push, watchface_push
+from ota_codec import (
+    OTA_CMD_DATA,
+    OTA_CMD_ERROR,
+    OTA_CMD_NAMES,
+    OTA_CMD_PROGRESS,
+    OTA_CMD_REQUIRE,
+    OtaReassembler,
+    decode_ota_data,
+    decode_ota_error,
+    decode_ota_progress,
+    decode_ota_require,
+    ota_require_segment,
+    parse_ota_command,
+)
 from spp_crypto import Session, hmac_sha256
 from spp_log import is_verbose, log, set_verbose
 from spp_wire import (
-    CH_DATA,
     CH_OTA,
     CH_PROTOBUF,
     CHANNEL_NAMES,
@@ -68,7 +82,6 @@ from spp_wire import (
     T_SESSION,
     V1_VERSION_REQUEST,
     Rfcomm,
-    crc16_arc,
     encode_v2,
     parse_session_config,
     parse_v1,
@@ -130,205 +143,6 @@ class Capture:
         self._fh.close()
 
 
-# --------------------------------------------------------------------------- OTA channel (0x5A framing)
-# The app's `HyOtaExecutor` (product `ota_type == 1`) frames channel-6 payloads itself:
-# `0x5A`, a big-endian length, a segment flag/frame number, and a CRC-16/ARC over everything
-# after the magic. The body is `[SERVICE_ID][command][args]`. All integers here are
-# big-endian, unlike the L1 header. See docs/ota.md.
-OTA_MAGIC = 0x5A
-OTA_SERVICE_ID = 10
-OTA_FLAG_SINGLE, OTA_FLAG_FIRST, OTA_FLAG_MIDDLE, OTA_FLAG_LAST = 0, 1, 2, 3
-
-OTA_CMD_REQUIRE = 0
-OTA_CMD_START = 1
-OTA_CMD_DATA = 2
-OTA_CMD_ERROR = 3
-OTA_CMD_RESET = 4
-OTA_CMD_PROGRESS = 5
-OTA_CMD_SILENT_START = 6
-OTA_CMD_SILENT_PAUSE = 7
-
-OTA_CMD_NAMES: dict[int, str] = {
-    0: "REQUIRE",
-    1: "START",
-    2: "DATA",
-    3: "ERROR",
-    4: "RESET",
-    5: "PROGRESS",
-    6: "SILENT_START",
-    7: "SILENT_PAUSE",
-}
-
-OTA_MAX_SEGMENT_DATA = 4217  # HyOtaModel.MAX_SEGMENT_DATA_SIZE
-
-
-def encode_ota_segment(payload: bytes, flag: int = OTA_FLAG_SINGLE, frame_no: int = 0) -> bytes:
-    """Wrap *payload* in one 0x5A segment (big-endian length and CRC)."""
-    if len(payload) > OTA_MAX_SEGMENT_DATA:
-        raise ValueError(f"OTA payload is {len(payload)} B, max {OTA_MAX_SEGMENT_DATA}")
-    body = bytes([flag & 0xFF, frame_no & 0xFF]) + payload
-    head = bytes([OTA_MAGIC]) + struct.pack(">H", len(body))
-    return head + body + struct.pack(">H", crc16_arc(head[1:] + body))
-
-
-def parse_ota_segment(buf: bytes):
-    """Return (flag, frame_no, payload, consumed) for the first complete segment.
-
-    ``None`` means "wait for more bytes"; ``(None, 0, b"", consumed)`` means junk was
-    skipped and the caller should retry at *consumed*. A CRC mismatch is logged but
-    accepted, because the official app does not verify it on receive either.
-    """
-    i = buf.find(bytes([OTA_MAGIC]))
-    if i < 0:
-        return (None, 0, b"", len(buf)) if buf else None
-    if len(buf) - i < 5:
-        return None
-    length = struct.unpack_from(">H", buf, i + 1)[0]
-    if length < 2 or length > OTA_MAX_SEGMENT_DATA + 2:
-        return None, 0, b"", i + 1  # implausible length: skip this magic byte
-    total = length + 5
-    if len(buf) - i < total:
-        return None
-    flag, frame_no = buf[i + 3], buf[i + 4]
-    payload = buf[i + 5 : i + 3 + length]
-    crc = struct.unpack_from(">H", buf, i + 3 + length)[0]
-    if crc16_arc(buf[i + 1 : i + 3 + length]) != crc:
-        log("bad OTA segment CRC (accepted anyway, the app ignores it)")
-    return flag, frame_no, payload, i + total
-
-
-def encode_ota_command(cmd: int, body: bytes = b"") -> bytes:
-    """Build `[SERVICE_ID][command][body]`."""
-    return bytes([OTA_SERVICE_ID, cmd & 0xFF]) + body
-
-
-def parse_ota_command(payload: bytes) -> tuple[int, bytes] | None:
-    """Split a segment body into (command, args), or None if it is not ours."""
-    if len(payload) < 2 or payload[0] != OTA_SERVICE_ID:
-        return None
-    return payload[1], payload[2:]
-
-
-def ota_require_segment() -> bytes:
-    """The read-only `CMD_REQUIRE` probe: one segment with an empty body."""
-    return encode_ota_segment(encode_ota_command(OTA_CMD_REQUIRE))
-
-
-def decode_ota_require(args: bytes) -> tuple[int, int, int]:
-    """Return (page_size, interval_ms, timeout_ms) from a REQUIRE reply."""
-    if len(args) < 3:
-        raise ValueError(f"REQUIRE reply is {len(args)} B, expected 3")
-    return args[0] * 32, args[1] * 10, args[2] * 100
-
-
-def decode_ota_data(args: bytes) -> tuple[int, int, bytes]:
-    """Return (offset, length, page bitmap) from a DATA reply."""
-    if len(args) < 8:
-        raise ValueError(f"DATA reply is {len(args)} B, expected at least 8")
-    offset, length = struct.unpack_from(">II", args, 0)
-    return offset, length, args[8:]
-
-
-def decode_ota_error(args: bytes) -> tuple[int, str]:
-    """Return (code, description) from an ERROR reply."""
-    if not args:
-        raise ValueError("ERROR reply needs a code byte")
-    return args[0], args[1:].decode("utf-8", "replace")
-
-
-def decode_ota_progress(args: bytes) -> int:
-    """Return the percent from a PROGRESS reply."""
-    if not args:
-        raise ValueError("PROGRESS reply needs a percent byte")
-    return args[0]
-
-
-# --------------------------------------------------------------------------- mass channel (2) push
-# `ota_type = 2` (this watch) updates firmware over the mass channel: a channel-1 protobuf
-# handshake arms the receiver, then the raw SiFli package is streamed on channel 2 as plaintext
-# OP_WRITE chunks of the device-advertised chunkSize (4096). See docs/mass-channel.md.
-MASS_UPLOAD_FIRMWARE = 32  # DataUploadRequest.type for a firmware image
-MASS_UPLOAD_WATCHFACE = 16  # DataUploadRequest.type for a watchface .bin
-MASS_DEFAULT_CHUNK = 4096  # DataUploadAck.chunkSize measured on this watch
-
-
-def mass_chunks(data: bytes, chunk_size: int) -> list[bytes]:
-    """Split *data* into *chunk_size* pieces; the last may be short."""
-    return [data[i : i + chunk_size] for i in range(0, len(data), chunk_size)]
-
-
-def mass_prepare_command(version: str, md5_hex: str) -> xiaomi_pb2.Command:
-    """Build the firmware prepare ``Command{2,5}`` (battery-gated; version/md5 not compared)."""
-    cmd = xiaomi_pb2.Command(type=2, subtype=5)
-    cmd.system.firmwareInstallRequest.unknown1 = 0
-    cmd.system.firmwareInstallRequest.unknown2 = 0
-    cmd.system.firmwareInstallRequest.version = version
-    cmd.system.firmwareInstallRequest.md5 = md5_hex
-    return cmd
-
-
-def mass_upload_command(
-    md5sum: bytes, size: int, upload_type: int = MASS_UPLOAD_FIRMWARE
-) -> xiaomi_pb2.Command:
-    """Build the ``Command{22,0}`` DataUploadRequest that arms the mass-channel receiver."""
-    cmd = xiaomi_pb2.Command(type=22, subtype=0)
-    cmd.dataUpload.dataUploadRequest.type = upload_type
-    cmd.dataUpload.dataUploadRequest.md5sum = md5sum
-    cmd.dataUpload.dataUploadRequest.size = size
-    return cmd
-
-
-def watchface_round_header(md5sum: bytes, remaining: int) -> bytes:
-    """22-byte mass-round header: ``[0x00][dataType=0x10][md5][remaining u32 LE]``.
-
-    Decompiled from ``MassDataDispatcher.b.d()`` in the app: the leading byte is 0,
-    the second is ``type*16 + detailType`` (1*16+0 = 0x10 for a watchface), then the
-    file MD5 and the number of bytes still to send.
-    """
-    return bytes([0x00, MASS_UPLOAD_WATCHFACE]) + md5sum + struct.pack("<I", remaining)
-
-
-def _varint(value: int) -> bytes:
-    """Encode an unsigned protobuf varint."""
-    out = bytearray()
-    while True:
-        byte = value & 0x7F
-        value >>= 7
-        if value:
-            out.append(byte | 0x80)
-        else:
-            out.append(byte)
-            return bytes(out)
-
-
-def watchface_preinstall_bytes(
-    face_id: str, size: int, version: int = 0, license: str = "", sign: str = ""
-) -> bytes:
-    """Build the ``4/4`` pre-install command the app sends before the file.
-
-    Decompiled from ``FaceInstallBleImpl.preInstall`` (Mi Fitness 9.8.348i):
-    ``Command{4,4}.watchface`` (field 6) carries
-    ``{id=1:string, size=2:uint32, version=3:int64, trial=5:{license=1, sign=2,
-    trialDuration=3}}``. The pre-install reply creates the face entry; only then does
-    the app stream the ``.bin``.
-    """
-    ident = face_id.encode("utf-8")
-    inner = b"\x0a\x00\x12\x00"  # license = "", sign = "" (both written as empty)
-    oyh = (
-        b"\x0a"
-        + _varint(len(ident))
-        + ident
-        + b"\x10"
-        + _varint(size)
-        + (b"\x18" + _varint(version) if version else b"")
-        + b"\x2a"
-        + _varint(len(inner))
-        + inner
-    )
-    qyh = b"\x32" + _varint(len(oyh)) + oyh
-    return b"\x08\x04\x10\x04\x32" + _varint(len(qyh)) + qyh
-
-
 # --------------------------------------------------------------------------- client
 # Sending anything resets the watch's ~20 s idle timer, so a long listen needs a ping.
 KEEPALIVE_COMMAND = (2, 1)  # battery: read-only, cheap, always answered
@@ -363,7 +177,7 @@ class XiaomiWatch:
         # Insertion-ordered: oldest unacked first. An ACK releases every entry up to its seq.
         self._sent: dict[int, bytes] = {}  # seq -> encoded DATA frame
         self._sent_times: dict[int, float] = {}  # seq -> last send timestamp
-        self.ota_parts: dict[int, bytes] = {}  # frame_no -> payload of a multi-segment body
+        self.ota = OtaReassembler()  # joins the segments of a multi-segment channel-6 body
         self.ota_replies: list[tuple[int, bytes]] = []  # decoded channel-6 commands
         self.peer_window: int | None = None  # watch's advertised TX_WIN (from SESSION config)
 
@@ -406,7 +220,7 @@ class XiaomiWatch:
             self.capture.frame("tx", T_DATA, seq, self.l2_channel, opcode, payload)
         return frame
 
-    def _send_until_space(self, opcode: int, payload: bytes, timeout: float = 30.0) -> bytes | None:
+    def send_raw(self, opcode: int, payload: bytes, timeout: float = 30.0) -> bytes | None:
         """Send a DATA frame, pumping the link until the TX window opens.
 
         Returns the encoded frame, or ``None`` if the window never opened within *timeout*.
@@ -421,7 +235,17 @@ class XiaomiWatch:
             frame = self._send_data(opcode, payload)
         return frame
 
-    def send_command(self, cmd: xiaomi_pb2.Command):
+    @contextlib.contextmanager
+    def use_channel(self, channel: int) -> Iterator[None]:
+        """Send on *channel* inside the block, restoring `l2_channel` afterwards."""
+        saved = self.l2_channel
+        self.l2_channel = channel
+        try:
+            yield
+        finally:
+            self.l2_channel = saved
+
+    def send_command(self, cmd: xiaomi_pb2.Command) -> None:
         log("send cmd", cmd.type, cmd.subtype)
         if cmd.type == 1:  # auth -> plaintext on the protobuf channel
             self._send_data(OP_WRITE, cmd.SerializeToString())
@@ -626,25 +450,9 @@ class XiaomiWatch:
 
     def _handle_ota(self, data: bytes) -> None:
         """Decode one channel-6 payload (0x5A segment) and record its `0A` command."""
-        res = parse_ota_segment(data)
-        if res is None:
-            log("incomplete OTA segment")
-            return
-        flag, frame_no, payload, _used = res
-        if flag is None:
-            log("junk before OTA segment")
-            return
-        if flag == OTA_FLAG_SINGLE:
-            self._deliver_ota(payload)
-            return
-        if flag == OTA_FLAG_FIRST:
-            self.ota_parts = {frame_no: payload}
-            return
-        self.ota_parts[frame_no] = payload
-        if flag == OTA_FLAG_LAST:
-            joined = b"".join(self.ota_parts[k] for k in sorted(self.ota_parts))
-            self.ota_parts = {}
-            self._deliver_ota(joined)
+        body = self.ota.feed(data)
+        if body is not None:
+            self._deliver_ota(body)
 
     def _deliver_ota(self, payload: bytes) -> None:
         """Record and print one reassembled OTA body."""
@@ -714,10 +522,12 @@ class XiaomiWatch:
         if not self.session_ok:
             raise RuntimeError("no session config response")
 
-        # Auth commands always go on channel 1 (PB)
-        saved_ch = self.l2_channel
-        self.l2_channel = CH_PROTOBUF
+        # Auth commands always go on channel 1 (PB); restore the caller's channel after.
+        with self.use_channel(CH_PROTOBUF):
+            self._authenticate()
 
+    def _authenticate(self) -> None:
+        """Run the three auth steps on the current channel (channel 1)."""
         print("[4] auth step 1: send phone nonce ...")
         c = xiaomi_pb2.Command(type=1, subtype=26)
         c.auth.appVerify.nonce = self.sess.phone_nonce
@@ -755,246 +565,9 @@ class XiaomiWatch:
         print("    AUTHENTICATED ✓  " + text_format.MessageToString(r.auth, as_one_line=True))
         self.sess.encrypted = True
 
-        # Restore the user-specified L2 channel
-        self.l2_channel = saved_ch
-
-    def request(self, ctype: int, subtype: int, timeout: float = 8):
+    def request(self, ctype: int, subtype: int, timeout: float = 8) -> xiaomi_pb2.Command | None:
         self.send_command(xiaomi_pb2.Command(type=ctype, subtype=subtype))
         return self.wait_for(ctype, subtype, timeout)
-
-    def send_command_with_retransmit(
-        self, cmd: xiaomi_pb2.Command, timeout: float = 8
-    ) -> xiaomi_pb2.Command | None:
-        """Send a command and wait for response, with one NACK retransmit.
-
-        ``send_command`` stores the full encoded DATA frame by sequence number so
-        ``_pump`` can resend it verbatim when the watch sends a NACK.
-        """
-        self.send_command(cmd)
-        return self.wait_for(cmd.type, cmd.subtype, timeout)
-
-    def _reconnect(self, attempts: int = 3, delay: float = 2.0) -> None:
-        """Tear down and re-run connect/auth, clearing ARQ/session state.
-
-        A dropped mass session leaves stale sequence numbers and a closed socket; the watch
-        re-arms from a ``DataUploadRequest`` after auth, so the state must start clean.
-        """
-        self.close()
-        self.link = None
-        self.tx_base = 0
-        self.tx_next = 0
-        self.rx_expect = 0
-        self.rx_pending = 0
-        self.ack_deadline = None
-        self._sent.clear()
-        self._sent_times.clear()
-        self.inbox.clear()
-        self.session_ok = False
-        self.peer_window = None
-        for attempt in range(attempts):
-            try:
-                self.connect()
-                return
-            except OSError as e:
-                if attempt == attempts - 1:
-                    raise
-                print(f"[mass] reconnect failed ({e}); retrying ...")
-                time.sleep(delay)
-
-    def mass_pause(self) -> bytes | None:
-        """Send the app's ``22/1`` pause control (``DataUpload.dataUploadControl {a=1, b=47}``).
-
-        The vendored proto has no ``DataUpload`` field 3 (the control), so the ``Command`` is
-        hand-built: ``type=22, subtype=1, dataUpload{control{a=1, b=47}}``. Sent encrypted on
-        channel 1, like any non-auth command.
-        """
-        raw = bytes.fromhex("08161001c201061a040801102f")
-        saved = self.l2_channel
-        self.l2_channel = CH_PROTOBUF
-        try:
-            return self._send_until_space(OP_WRITE_ENC, raw, timeout=5.0)
-        finally:
-            self.l2_channel = saved
-
-    def mass_push(
-        self,
-        data: bytes,
-        chunk_size: int | None = None,
-        fw_version: str = "",
-        upload_type: int = MASS_UPLOAD_FIRMWARE,
-        max_reconnects: int = 8,
-        reconnect_delay: float = 1.0,
-    ) -> xiaomi_pb2.Command | None:
-        """Push a file over the mass channel (2), the ``ota_type = 2`` path.
-
-        Mirrors the official app: send the battery-gated prepare (``2/5``) once, then per
-        session arm the receiver with a ``DataUploadRequest`` (``22/0``) and stream the raw
-        bytes as plaintext ``OP_WRITE`` segments of the advertised ``chunkSize``. The watch
-        drops the SPP session at ~20 s, so a dropped session reconnects and resumes from
-        ``DataUploadAck.resumePosition``. Returns the last ``DataUploadAck`` command.
-        """
-        md5 = hashlib.md5(data).digest()
-        print(f"[mass] {len(data)} B, md5 {md5.hex()}")
-
-        if upload_type == MASS_UPLOAD_FIRMWARE:
-            self.send_command(mass_prepare_command(fw_version, md5.hex()))
-            r = self.wait_for(2, 5)
-            if r is not None and r.system.HasField("firmwareInstallResponse"):
-                print(f"[mass] prepare status {r.system.firmwareInstallResponse.status}")
-
-        offset = 0
-        reconnects = 0
-        ack = None
-        while True:
-            # Arm the receiver for this session and learn where to resume from.
-            self.send_command(mass_upload_command(md5, len(data), upload_type))
-            ack = self.wait_for(22, 0)
-            chunk = chunk_size or MASS_DEFAULT_CHUNK
-            resume = 0
-            if ack is not None and ack.dataUpload.HasField("dataUploadAck"):
-                a = ack.dataUpload.dataUploadAck
-                print(
-                    f"[mass] ack errno {a.errno} chunkSize {a.chunkSize} resume {a.resumePosition}"
-                )
-                if a.errno != 0:
-                    print(f"[mass] receiver not ready (errno {a.errno}), aborting")
-                    return ack
-                if chunk_size is None and a.chunkSize:
-                    chunk = a.chunkSize
-                resume = a.resumePosition
-            elif ack is None:
-                print("[mass] no DataUploadAck; pushing with the default chunk size")
-            if resume != offset:
-                print(f"[mass] resuming at {resume} B (local offset {offset})")
-                offset = resume
-
-            saved = self.l2_channel
-            self.l2_channel = CH_DATA
-            try:
-                while offset < len(data):
-                    piece = data[offset : offset + chunk]
-                    if self._send_until_space(OP_WRITE, piece, timeout=40.0) is None:
-                        print(f"[mass] window stalled at {offset} B; reconnecting")
-                        break
-                    offset += len(piece)
-                    if offset % (chunk * 32) < chunk:
-                        print(f"[mass] {offset}/{len(data)} B")
-            except (OSError, ConnectionError) as e:
-                print(f"[mass] session dropped at {offset} B: {e}")
-            finally:
-                self.l2_channel = saved
-
-            if offset >= len(data):
-                print(f"[mass] pushed {offset}/{len(data)} B")
-                return ack
-
-            reconnects += 1
-            if reconnects > max_reconnects:
-                print(f"[mass] giving up after {max_reconnects} reconnects")
-                return ack
-            print(f"[mass] reconnecting ({reconnects}/{max_reconnects}) ...")
-            time.sleep(reconnect_delay)
-            self._reconnect()
-
-    def watchface_push(
-        self,
-        data: bytes,
-        face_id: str = "",
-        chunk_size: int | None = None,
-        max_reconnects: int = 8,
-        reconnect_delay: float = 1.0,
-    ) -> xiaomi_pb2.Command | None:
-        """Push a watchface .bin over the mass channel, using the app's exact framing.
-
-        The channel-1 ``22/0`` request (type 16 + md5 + size) arms the receiver. The
-        channel-2 payload is one round: a 22-byte header (``00 10 md5 remaining``),
-        the file bytes, and a CRC-32 over ``header || file``. It is cut into
-        ``chunkSize - 4`` byte pieces, each prefixed with ``u16 totalSegments`` and
-        ``u16 segmentIndex`` (both LE, index starts at 1). All of this is decompiled
-        from ``MassDataDispatcher`` and ``MassDataSplitter`` in Mi Fitness 9.8.348i.
-        """
-        md5 = hashlib.md5(data).digest()
-        print(f"[wf] {len(data)} B, id {face_id or '?'}, md5 {md5.hex()}")
-
-        # 4/4 pre-install creates the face entry; the app sends it before the file.
-        self._send_until_space(
-            OP_WRITE_ENC, watchface_preinstall_bytes(face_id, len(data)), timeout=10.0
-        )
-        pre = self.wait_for(4, 4, timeout=10)
-        if pre is None:
-            print("[wf] no 4/4 reply; continuing with the file transfer")
-        else:
-            print(f"[wf] 4/4 reply: {text_format.MessageToString(pre, as_one_line=True)}")
-
-        sent = 0
-        reconnects = 0
-        ack = None
-        while True:
-            self.send_command(mass_upload_command(md5, len(data), MASS_UPLOAD_WATCHFACE))
-            ack = self.wait_for(22, 0)
-            segment = chunk_size or MASS_DEFAULT_CHUNK
-            resume = 0
-            if ack is not None and ack.dataUpload.HasField("dataUploadAck"):
-                a = ack.dataUpload.dataUploadAck
-                print(f"[wf] ack errno {a.errno} chunkSize {a.chunkSize} resume {a.resumePosition}")
-                if a.errno != 0:
-                    print(f"[wf] receiver not ready (errno {a.errno}), aborting")
-                    return ack
-                if chunk_size is None and a.chunkSize:
-                    segment = a.chunkSize
-                resume = a.resumePosition
-            elif ack is None:
-                print("[wf] no DataUploadAck; pushing with the default chunk size")
-            if resume != sent:
-                print(f"[wf] resuming at {resume} B (local offset {sent})")
-                sent = resume
-
-            remaining = data[sent:]
-            header = watchface_round_header(md5, len(remaining))
-            crc = zlib.crc32(header + remaining) & 0xFFFFFFFF
-            round_data = header + remaining + struct.pack("<I", crc)
-            seg_data = max(1, segment - 4)
-            total = (len(round_data) + seg_data - 1) // seg_data
-            print(f"[wf] round {len(round_data)} B -> {total} segments of {seg_data} B")
-
-            saved = self.l2_channel
-            self.l2_channel = CH_DATA
-            index = 0
-            try:
-                while index < total:
-                    start = index * seg_data
-                    piece = (
-                        struct.pack("<HH", total & 0xFFFF, (index + 1) & 0xFFFF)
-                        + round_data[start : start + seg_data]
-                    )
-                    if self._send_until_space(OP_WRITE, piece, timeout=40.0) is None:
-                        print(f"[wf] window stalled at segment {index + 1}/{total}; reconnecting")
-                        break
-                    index += 1
-                    if index % 32 == 0:
-                        print(f"[wf] segment {index}/{total}")
-            except (OSError, ConnectionError) as e:
-                print(f"[wf] session dropped at segment {index + 1}/{total}: {e}")
-            finally:
-                self.l2_channel = saved
-
-            if index >= total:
-                sent = len(data)
-                print(f"[wf] pushed {sent}/{len(data)} B")
-                fin = self.wait_for(4, 5, timeout=15)
-                if fin is None:
-                    print("[wf] no 4/5 install-finish packet")
-                else:
-                    print(f"[wf] 4/5 reply: {text_format.MessageToString(fin, as_one_line=True)}")
-                return ack
-
-            reconnects += 1
-            if reconnects > max_reconnects:
-                print(f"[wf] giving up after {max_reconnects} reconnects")
-                return ack
-            print(f"[wf] reconnecting ({reconnects}/{max_reconnects}) ...")
-            time.sleep(reconnect_delay)
-            self._reconnect()
 
     def listen(self, seconds: float, keepalive: float = 0) -> None:
         """Listen for unsolicited frames for *seconds* seconds, printing each.
@@ -1032,9 +605,24 @@ class XiaomiWatch:
                 f"[{cmd.type}/{cmd.subtype}] {text_format.MessageToString(cmd, as_one_line=True)}"
             )
 
-    def close(self):
+    def close(self) -> None:
         if self.link:
             self.link.close()
+
+    def disconnect(self) -> None:
+        """Close the link and clear ARQ/session state, ready for a fresh `connect()`."""
+        self.close()
+        self.link = None
+        self.tx_base = 0
+        self.tx_next = 0
+        self.rx_expect = 0
+        self.rx_pending = 0
+        self.ack_deadline = None
+        self._sent.clear()
+        self._sent_times.clear()
+        self.inbox.clear()
+        self.session_ok = False
+        self.peer_window = None
 
 
 def load_key(path: str | Path) -> bytes:
@@ -1186,7 +774,7 @@ def main():
         for ctype, subtype in a.send or []:
             cmd = build_command(ctype, subtype, a.payload)
             print(f"Sending command {ctype}/{subtype} on ch{a.l2_channel} ({a.opcode}) ...")
-            frame = w._send_until_space(opcode, cmd.SerializeToString(), a.timeout)
+            frame = w.send_raw(opcode, cmd.SerializeToString(), a.timeout)
             if frame is None:
                 print("send window still full, skipping this command")
                 continue
@@ -1201,8 +789,8 @@ def main():
         # --ota-require: the read-only HyperOS OTA handshake (channel 6, 0x5A framing)
         if a.ota_require:
             print("Sending OTA REQUIRE (5A 0A 00) on channel 6 ...")
-            w.l2_channel = CH_OTA
-            frame = w._send_until_space(OP_WRITE, ota_require_segment(), a.timeout)
+            with w.use_channel(CH_OTA):
+                frame = w.send_raw(OP_WRITE, ota_require_segment(), a.timeout)
             if frame is None:
                 print("send window still full, aborting the OTA probe")
             else:
@@ -1218,7 +806,7 @@ def main():
         if a.mass_push:
             print(f"Pushing {a.mass_push} over the mass channel ...")
             with open(a.mass_push, "rb") as fh:
-                w.mass_push(fh.read(), fw_version=a.fw_version)
+                mass_push(w, fh.read(), fw_version=a.fw_version)
 
         # --watchface-push: the built-in watchface install path (4/4 + file type 1)
         if a.watchface_push:
@@ -1236,7 +824,7 @@ def main():
                     print(f"[wf] extracted face_id: {face_id!r}")
                 except Exception:
                     pass
-            w.watchface_push(wf_data, face_id=face_id)
+            watchface_push(w, wf_data, face_id=face_id)
 
         # --listen: connect and listen for unsolicited frames
         if a.listen:

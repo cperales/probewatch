@@ -8,9 +8,7 @@ import struct
 
 import pytest
 
-from xiaomi_client import (
-    CH_OTA,
-    OP_WRITE,
+from ota_codec import (
     OTA_CMD_DATA,
     OTA_CMD_PROGRESS,
     OTA_CMD_REQUIRE,
@@ -20,20 +18,18 @@ from xiaomi_client import (
     OTA_FLAG_SINGLE,
     OTA_MAGIC,
     OTA_MAX_SEGMENT_DATA,
-    T_DATA,
-    XiaomiWatch,
-    crc16_arc,
     decode_ota_data,
     decode_ota_error,
     decode_ota_progress,
     decode_ota_require,
     encode_ota_command,
     encode_ota_segment,
-    encode_v2,
     ota_require_segment,
     parse_ota_command,
     parse_ota_segment,
 )
+from spp_wire import CH_OTA, OP_WRITE, T_DATA, crc16_arc, encode_v2
+from xiaomi_client import XiaomiWatch
 
 # --------------------------------------------------------------------------- segment framing
 
@@ -204,7 +200,7 @@ class TestOtaWiring:
         watch._handle_ota(encode_ota_segment(last, flag=OTA_FLAG_LAST, frame_no=2))
 
         assert watch.ota_replies == [(OTA_CMD_DATA, b"0123456789")]
-        assert watch.ota_parts == {}
+        assert watch.ota.pending == {}
 
     def test_single_segment_is_delivered_immediately(self):
         watch, _ = self._make_watch()

@@ -11,6 +11,18 @@ import time
 
 import pytest
 
+from mass_transfer import (
+    MASS_UPLOAD_FIRMWARE,
+    MASS_UPLOAD_WATCHFACE,
+    mass_chunks,
+    mass_pause,
+    mass_prepare_command,
+    mass_push,
+    mass_upload_command,
+    watchface_preinstall_bytes,
+    watchface_push,
+    watchface_round_header,
+)
 from spp_wire import (
     CH_ACTIVITY,
     CH_DATA,
@@ -858,16 +870,6 @@ class TestARQStateMachine:
 
 # --------------------------------------------------------------------------- mass push (ota_type = 2)
 
-from xiaomi_client import (  # noqa: E402
-    MASS_UPLOAD_FIRMWARE,
-    MASS_UPLOAD_WATCHFACE,
-    mass_chunks,
-    mass_prepare_command,
-    mass_upload_command,
-    watchface_preinstall_bytes,
-    watchface_round_header,
-)
-
 
 class TestMassChunks:
     """mass_chunks splits a payload into device-sized chunks."""
@@ -960,7 +962,7 @@ class TestMassPush:
         monkeypatch.setattr(w, "wait_for", self._fake_wait_for())
 
         data = b"\x00" * 9000  # 4096 + 4096 + 808
-        w.mass_push(data)
+        mass_push(w, data)
 
         parsed = [parse_v2(f) for f in sent]
         assert all(p[0] == T_DATA for p in parsed)
@@ -986,7 +988,7 @@ class TestMassPush:
         w, sent = self._make_watch()
         monkeypatch.setattr(w, "wait_for", self._fake_wait_for())
 
-        w.mass_push(b"\x00" * 10, chunk_size=4)
+        mass_push(w, b"\x00" * 10, chunk_size=4)
         parsed = [parse_v2(f) for f in sent]
         assert [len(p[2]) - 2 for p in parsed][-3:] == [4, 4, 2]
 
@@ -1014,7 +1016,7 @@ class TestMassPush:
         monkeypatch.setattr(w, "wait_for", self._fake_wait_for())
         data = bytes([0xAB]) * 9000
         md5 = hashlib.md5(data).digest()
-        w.watchface_push(data)
+        watchface_push(w, data)
         parsed = [parse_v2(f) for f in sent]
         assert parsed[0][2][0] & 0x0F == CH_PROTOBUF
         chunks = [p[2][2:] for p in parsed if (p[2][0] & 0x0F) == CH_DATA]
@@ -1031,7 +1033,7 @@ class TestMassPush:
         w, sent = self._make_watch()
         monkeypatch.setattr(w, "wait_for", self._fake_wait_for(errno=1))
 
-        ack = w.mass_push(b"\x00" * 100)
+        ack = mass_push(w, b"\x00" * 100)
         parsed = [parse_v2(f) for f in sent]
         # prepare + upload only, no data chunks
         assert len(parsed) == 2
@@ -1041,15 +1043,15 @@ class TestMassPush:
     def test_mass_pause_sends_channel1_frame(self):
         """mass_pause sends one encrypted channel-1 frame (the 22/1 control)."""
         w, sent = self._make_watch()
-        w.mass_pause()
+        mass_pause(w)
         frames = [parse_v2(f) for f in sent]
         assert len(frames) == 1
         assert frames[0][2][0] == CH_PROTOBUF
         assert frames[0][2][1] == OP_WRITE_ENC
         assert w.l2_channel == 1  # restored
 
-    def test_send_until_space_waits_for_window(self):
-        """_send_until_space pumps the link until the TX window opens again."""
+    def test_send_raw_waits_for_window(self):
+        """send_raw pumps the link until the TX window opens again."""
         w, sent = self._make_watch()
         for _ in range(XiaomiWatch.TX_WINDOW):
             w._send_data(OP_WRITE, b"\x00")
@@ -1057,7 +1059,7 @@ class TestMassPush:
 
         # A cumulative ACK for the last in-flight frame frees the whole window.
         w.link.buf = encode_v2(T_ACK, XiaomiWatch.TX_WINDOW - 1, b"")
-        frame = w._send_until_space(OP_WRITE, b"payload", timeout=1.0)
+        frame = w.send_raw(OP_WRITE, b"payload", timeout=1.0)
 
         assert frame is not None
         assert w.pending_count == 1  # only the newly sent frame remains
