@@ -118,6 +118,18 @@ def test_misc_setting_get_is_payload_aware():
     assert reply_one.system.miscSettingSet.miscNotificationSettings.wakeScreen == 2
 
 
+def test_workout_types_responder():
+    sim = WatchSim(SECRET, _FakeLink())
+    sim.sess = Session(SECRET)
+    sim.sess.enc_key = bytes(range(16))
+    sim.sess.dec_key = bytes(range(16, 32))
+
+    sim._answer(xiaomi_pb2.Command(type=2, subtype=39))
+    reply = _decode_sent(sim)
+    assert len(reply.system.workoutTypes.workoutType) == 142
+    assert reply.system.workoutTypes.workoutType[0].type == 1
+
+
 # --------------------------------------------------------------------------- integration
 
 
