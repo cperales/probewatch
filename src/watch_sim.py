@@ -97,6 +97,12 @@ DEFAULT_RESPONSES: dict[tuple[int, int], str] = {
         2,
         24,
     ): "system { raiseToWake { mode: 2 start { hour: 8 minute: 0 } end { hour: 22 minute: 0 } } }",
+    # read calls verified live on 2.2.111 (2026-11-30)
+    (8, 2): 'health { activityRequestFileIds: "" }',
+    (8, 29): "health { workoutStatusWatchV2 { status: 0 } }",
+    (8, 35): "health { vitalityScore { sevenDay: false dailyProgress: false } }",
+    # from commands-tested.md; not re-sent live so the active watchface is left alone
+    (4, 1): "watchface { ack: 1 }",
 }
 
 # Commands the watch ACKs at transport level but does not answer (commands-tested.md).

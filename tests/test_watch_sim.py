@@ -10,6 +10,7 @@ import struct
 import threading
 
 import pytest
+from google.protobuf import text_format
 
 from spp_crypto import Session
 from spp_wire import (
@@ -20,7 +21,7 @@ from spp_wire import (
     parse_v1,
     parse_v2,
 )
-from watch_sim import WATCH_CONFIG, SocketLink, WatchSim, _v1_response
+from watch_sim import DEFAULT_RESPONSES, WATCH_CONFIG, SocketLink, WatchSim, _v1_response
 from xiaomi_client import XiaomiWatch
 from xiaomi_protos import xiaomi_pb2
 
@@ -60,6 +61,13 @@ def test_watch_config_advertises_txwin_three():
     cfg = parse_session_config(WATCH_CONFIG)
     assert cfg[1] == b"\x02\x00\x5f"  # the SPP version the watch reports
     assert struct.unpack_from("<H", cfg[3])[0] == 3
+
+
+def test_seeded_responses_parse():
+    """Every seeded body is valid text_format for a Command (no typo'd field names)."""
+    for (ctype, subtype), body in DEFAULT_RESPONSES.items():
+        cmd = xiaomi_pb2.Command(type=ctype, subtype=subtype)
+        text_format.Parse(body, cmd)
 
 
 def test_answer_echoes_type_subtype_and_encrypts():
