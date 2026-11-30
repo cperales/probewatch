@@ -433,7 +433,8 @@ DEFAULT_RESPONSES: dict[tuple[int, int], str | Responder] = {
 }
 
 # Commands the watch ACKs at transport level but does not answer (commands-tested.md).
-SILENT: set[tuple[int, int]] = {(8, 3), (8, 30), (17, 6)}
+# 2/25 (raise-to-wake set), 8/3 (past activity), 17/6/17/16 (weekday info, alert/dismiss).
+SILENT: set[tuple[int, int]] = {(2, 25), (8, 3), (8, 30), (17, 6), (17, 16)}
 
 READ_TIMEOUT = 5.0  # seconds the sim waits between frames
 
