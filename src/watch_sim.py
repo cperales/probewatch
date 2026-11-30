@@ -103,6 +103,7 @@ DEFAULT_RESPONSES: dict[tuple[int, int], str] = {
     (8, 35): "health { vitalityScore { sevenDay: false dailyProgress: false } }",
     # from commands-tested.md; not re-sent live so the active watchface is left alone
     (4, 1): "watchface { ack: 1 }",
+    (4, 4): "watchface {}",  # install status: empty, verified live 2026-11-30
     (8, 8): (
         "health { spo2 { allDayCapable: 1 mode: SPO2_MODE_OFF"
         " alarmLow { alarmLowEnabled: false alarmLowThreshold: 80 } } }"
