@@ -19,7 +19,7 @@ knows can still answer `status: 1`.
 | `2/39` workout types | 100+ types | |
 | `2/51` widget screens | 4 screens | |
 | `2/53` widget parts | 80+ parts | |
-| `4/0` watchface list | 4 faces: Swirl (active), Dynamic data, Step space, Twilight | |
+| `4/0` watchface list | Swirl, Dynamic data, Step space, Twilight + user faces; active varies | [hw 2.2.111 2026-11-30] |
 | `4/1` watchface set | `ack: 1`, not the list | |
 | `4/4` install status | empty `watchface {}` | |
 | `8/2` activity file ids | `activityRequestFileIds: ""`: nothing queued (see below) | |

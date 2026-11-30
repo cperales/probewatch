@@ -103,6 +103,15 @@ DEFAULT_RESPONSES: dict[tuple[int, int], str] = {
     (8, 35): "health { vitalityScore { sevenDay: false dailyProgress: false } }",
     # from commands-tested.md; not re-sent live so the active watchface is left alone
     (4, 1): "watchface { ack: 1 }",
+    (8, 8): (
+        "health { spo2 { allDayCapable: 1 mode: SPO2_MODE_OFF"
+        " alarmLow { alarmLowEnabled: false alarmLowThreshold: 80 } } }"
+    ),
+    (8, 42): (
+        "health { goalsConfig { currentGoals { id: 1 } currentGoals { id: 2 }"
+        " currentGoals { id: 3 } supportedGoals { id: 1 } supportedGoals { id: 2 }"
+        " supportedGoals { id: 3 } supportedGoals { id: 4 } } }"
+    ),
 }
 
 # Commands the watch ACKs at transport level but does not answer (commands-tested.md).
