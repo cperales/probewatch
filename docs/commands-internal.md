@@ -190,6 +190,9 @@ frame-level `0x15a73c` below. Only these mappings are verified end to end:
 | shell `set codec dac volume` | `0x120f6f08` (`0x49b518`) | the codec volume setter `0x12163908` |
 | shell `__cmd_show_date` | `0x12279d90` (`0x49bc80`) | RTC date/time |
 | shell `set_time` | `0x12276a8c` (`0x49bc74`) | RTC time set |
+| `4/11` face layout | `pb_dispatch` slot 4 (`0x6039a208`) | runtime table; edit UI `watchface_alter_page_handle` `0x122a78a0` |
+| `15/3` Wear OS face | `pb_dispatch` slot 15 (`0x6039a234`) | runtime table ([watchface-installers.md](watchface-installers.md)) |
+| `20/1` app prepare | `pb_dispatch` slot 20 (`0x6039a248`) | runtime table; RPK file via mass MD5/CRC-32 |
 
 The frame-level router is `0x15a73c`, reached from `l2_channel_dispatcher` `0x15a9c8`. It
 dispatches on the frame's **first byte** with a compare chain, not a `tbh`:
