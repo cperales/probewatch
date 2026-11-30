@@ -66,6 +66,24 @@ Source: [hw 2.2.110 2026-11-20].
 | Xiaomi Inc. (GATT over BR/EDR) | `0xFDAB` | ATT, handles `0x0028`–`0x0030` | Xiaomi service |
 | Unknown (GATT over BR/EDR) | `0x3802` | ATT, handles `0x0031`–`0x0034` | vendor service |
 
+## Physical hardware
+
+Source: [ext Byterialab] unless tagged.
+
+| Component | Value |
+|---|---|
+| SoC | SiFli SF32LB551 (ARM Cortex-M33, dual core) |
+| Main flash | PUYA PY250128HA — 128 Mbit (16 MB), USON-8, on MPI2 at `0x12000000` |
+| Data flash | PUYA PY25064HA — 64 Mbit (8 MB), USON-8, on MPI1 at `0x10000000` |
+| Debug UART | PA18 / PA19, pinmux register `0x5000307c` — `0x2F4`/`0x2B4` (UART) or `0x2D2`/`0x2D2` (JTAG/SWD) |
+| UART password | `rtthread` (RT-Thread finsh default) |
+| SDK bootloader lock | `66776677` (hardcoded across SF32LB5x families) |
+| Board access | adhesive-sealed case; pogo pins or clips only, no soldering |
+
+The board has a single exposed GND pad; PA18/PA19 are under the RF shield and require clip or
+pogo-pin access. The two PUYA chips are USON-8 (2×3 mm) and were read via CH341A + QFN8 adapter
+after desoldering [ext Byterialab].
+
 ## Debug surface
 
 Static analysis of the LCPU confirms a SiFli **DLVP** settings handler,
