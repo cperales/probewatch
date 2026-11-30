@@ -64,8 +64,10 @@ def test_watch_config_advertises_txwin_three():
 
 
 def test_seeded_responses_parse():
-    """Every seeded body is valid text_format for a Command (no typo'd field names)."""
+    """Every string seed is valid text_format for a Command (no typo'd field names)."""
     for (ctype, subtype), body in DEFAULT_RESPONSES.items():
+        if not isinstance(body, str):
+            continue  # responders are exercised by their own test
         cmd = xiaomi_pb2.Command(type=ctype, subtype=subtype)
         text_format.Parse(body, cmd)
 
@@ -85,6 +87,35 @@ def test_answer_echoes_type_subtype_and_encrypts():
     cmd = xiaomi_pb2.Command()
     cmd.ParseFromString(plain)
     assert cmd.type == 2 and cmd.subtype == 999 and cmd.status == 1
+
+
+def _decode_sent(sim: WatchSim, index: int = 0) -> xiaomi_pb2.Command:
+    """Decode the index-th frame the sim sent (CTR is its own inverse under enc_key)."""
+    _ptype, _seq, payload, _used = parse_v2(sim.link.sent[index])
+    plain = sim.sess.encrypt_v2(payload[2:])
+    cmd = xiaomi_pb2.Command()
+    cmd.ParseFromString(plain)
+    return cmd
+
+
+def test_misc_setting_get_is_payload_aware():
+    sim = WatchSim(SECRET, _FakeLink())
+    sim.sess = Session(SECRET)
+    sim.sess.enc_key = bytes(range(16))
+    sim.sess.dec_key = bytes(range(16, 32))
+
+    ask_two = xiaomi_pb2.Command(type=2, subtype=14)
+    ask_two.system.miscSettingGet.setting = 2
+    sim._answer(ask_two)
+    reply_two = _decode_sent(sim)
+
+    ask_one = xiaomi_pb2.Command(type=2, subtype=14)
+    ask_one.system.miscSettingGet.setting = 1
+    sim._answer(ask_one)
+    reply_one = _decode_sent(sim, 1)
+
+    assert reply_two.system.miscSettingSet.dndSync.enabled == 0
+    assert reply_one.system.miscSettingSet.miscNotificationSettings.wakeScreen == 2
 
 
 # --------------------------------------------------------------------------- integration

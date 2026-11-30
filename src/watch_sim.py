@@ -22,6 +22,7 @@ import socket
 import struct
 import threading
 import time
+from collections.abc import Callable
 
 from google.protobuf import text_format
 
@@ -81,9 +82,33 @@ WATCH_CONFIG = bytes(
 # The fixed capability the watch reports in its auth reply (session.md#authentication).
 DEVICE_CAPABILITY = 52851550
 
-# Seeded command responses, as text_format bodies parsed into a Command whose type/subtype
-# echo the request. Grown by diffing against real captures; unknown ids answer the default.
-DEFAULT_RESPONSES: dict[tuple[int, int], str] = {
+# What an unknown (type, subtype) answers: the watch's common "not implemented" status.
+DEFAULT_RESPONSE = "status: 1"
+
+# A responder builds a reply body (text_format) from the request, or None for no reply.
+Responder = Callable[[xiaomi_pb2.Command], str | None]
+
+
+def _respond_misc_setting_get(cmd: xiaomi_pb2.Command) -> str | None:
+    """2/14: the reply is a miscSettingSet-shaped snapshot that depends on `setting`."""
+    setting = cmd.system.miscSettingGet.setting
+    if setting == 1:
+        return (
+            "system { miscSettingSet { miscNotificationSettings { wakeScreen: 2"
+            " onlyWhenPhoneLocked: 1 onlyWhenWorn: 1 } } }"
+        )
+    if setting == 2:
+        return (
+            "system { miscSettingSet { miscNotificationSettings { wakeScreen: 0"
+            " onlyWhenPhoneLocked: 0 } dndSync { enabled: 0 } } }"
+        )
+    return DEFAULT_RESPONSE
+
+
+# Seeded command responses, as text_format bodies (or responders) parsed into a Command whose
+# type/subtype echo the request. Grown by diffing against real captures; unknown ids answer the
+# default.
+DEFAULT_RESPONSES: dict[tuple[int, int], str | Responder] = {
     # `lastCharge` was missing from commands-tested.md until a 2.2.111 capture (2026-11-30).
     (2, 1): (
         "system { power { battery { level: 98 state: 2"
@@ -93,6 +118,7 @@ DEFAULT_RESPONSES: dict[tuple[int, int], str] = {
         'system { deviceInfo { serialNumber: "SIM" firmware: "2.2.111"'
         ' unknown3: "(null)" model: "M2351W1" } }'
     ),
+    (2, 14): _respond_misc_setting_get,  # payload-dependent: setting 1 vs 2
     (
         2,
         24,
@@ -117,9 +143,6 @@ DEFAULT_RESPONSES: dict[tuple[int, int], str] = {
 
 # Commands the watch ACKs at transport level but does not answer (commands-tested.md).
 SILENT: set[tuple[int, int]] = {(8, 3), (8, 30), (17, 6)}
-
-# What an unknown (type, subtype) answers: the watch's common "not implemented" status.
-DEFAULT_RESPONSE = "status: 1"
 
 READ_TIMEOUT = 5.0  # seconds the sim waits between frames
 
@@ -188,7 +211,7 @@ class WatchSim:
         self,
         secret: bytes,
         link: SocketLink,
-        responses: dict[tuple[int, int], str] | None = None,
+        responses: dict[tuple[int, int], str | Responder] | None = None,
         silent: set[tuple[int, int]] | None = None,
         default_response: str = DEFAULT_RESPONSE,
     ) -> None:
@@ -343,8 +366,13 @@ class WatchSim:
         if key in self.silent:
             log(f"sim: {cmd.type}/{cmd.subtype} silent (no reply)")
             return
+        entry = self.responses.get(key, self.default_response)
+        body = entry(cmd) if callable(entry) else entry
+        if body is None:
+            log(f"sim: {cmd.type}/{cmd.subtype} responder returned no reply")
+            return
         reply = xiaomi_pb2.Command(type=cmd.type, subtype=cmd.subtype)
-        text_format.Parse(self.responses.get(key, self.default_response), reply)
+        text_format.Parse(body, reply)
         self._send_data(OP_WRITE_ENC, reply.SerializeToString())
 
     def _dispatch_loop(self) -> None:
@@ -380,6 +408,11 @@ def main() -> None:
         help="Send a command (type subtype) after connecting, repeatable",
     )
     p.add_argument(
+        "--payload",
+        default=None,
+        help="Payload as text_format for a single --send (overrides the empty body)",
+    )
+    p.add_argument(
         "--listen",
         type=float,
         default=0,
@@ -404,9 +437,13 @@ def main() -> None:
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args()
     set_verbose(a.verbose)
+    if a.payload and not a.send:
+        p.error("--payload requires --send")
+    if a.payload and len(a.send) > 1:
+        p.error("--payload applies to a single --send")
 
     # Imported lazily: the simulator core does not depend on the client, only this demo does.
-    from xiaomi_client import Capture, XiaomiWatch, default_capture_path
+    from xiaomi_client import Capture, XiaomiWatch, build_command, default_capture_path
 
     secret = secrets.token_bytes(16)  # a fresh key for this in-process session
     left, right = socket.socketpair()
@@ -423,7 +460,8 @@ def main() -> None:
     try:
         watch.connect(link=SocketLink(left))
         for ctype, subtype in a.send or []:
-            reply = watch.request(ctype, subtype, timeout=a.timeout)
+            watch.send_command(build_command(ctype, subtype, a.payload))
+            reply = watch.wait_for(ctype, subtype, a.timeout)
             if reply is None:
                 print(f"[{ctype}/{subtype}] (no answer)")
             else:
