@@ -188,8 +188,10 @@ table from live captures; `--capture` both sides and diff the NDJSON to find whe
 and the watch disagree.
 
 ```bash
-uv run python src/watch_sim.py --send 2 1 [--payload TEXT] [--timeout N] [--capture [PATH]]
+uv run python src/watch_sim.py --send 2 1 [--payload TEXT] [--timeout N] [--session-seconds S] [--capture [PATH]]
 ```
 
 `--send`/`--payload`/`--timeout` mirror `xiaomi_client.py`, and `--capture` writes the same
-NDJSON, so a sim run and a real-watch run are directly comparable.
+NDJSON, so a sim run and a real-watch run are directly comparable. It also models unsolicited
+traffic — the `8/47` stream after `8/45` and the `findDevice: 1` report after `2/18` — and,
+with `--session-seconds`, the watch's session teardown.

@@ -22,6 +22,7 @@ import socket
 import struct
 import threading
 import time
+from collections.abc import Callable
 
 from google.protobuf import text_format
 
@@ -146,6 +147,9 @@ class WatchSim:
     and its own DATA frames are retransmitted on NAK.
     """
 
+    REALTIME_INTERVAL = 1.0  # seconds between unsolicited 8/47 realTimeStats frames
+    FIND_DEVICE_DELAY = 3.0  # seconds after 2/18 before the findDevice: 1 report
+
     def __init__(
         self,
         secret: bytes,
@@ -153,6 +157,7 @@ class WatchSim:
         responses: dict[tuple[int, int], str | Responder] | None = None,
         silent: set[tuple[int, int]] | None = None,
         default_response: str = DEFAULT_RESPONSE,
+        session_seconds: float | None = None,
     ) -> None:
         self.secret = secret
         self.link = link
@@ -164,6 +169,11 @@ class WatchSim:
         self.tx_next = 0  # next watch seq
         self._sent: dict[int, bytes] = {}  # seq -> encoded DATA frame, for retransmit
         self.client_config: dict[int, bytes] = {}
+        # Timed behaviour: unsolicited frames and the ~22 s session teardown.
+        self._events: list[tuple[float, Callable[[], None]]] = []
+        self._closed = False
+        self._streaming = False
+        self._session_seconds = session_seconds
 
     # -- low level
     def _send(self, ptype: int, seq: int, payload: bytes) -> bytes:
@@ -192,6 +202,54 @@ class WatchSim:
             if ptype is None:  # junk / CRC skip
                 continue
             return ptype, seq, payload
+
+    def _schedule(self, delay: float, action: Callable[[], None]) -> None:
+        self._events.append((time.time() + delay, action))
+
+    def _next_event(self) -> float | None:
+        return min((due for due, _ in self._events), default=None)
+
+    def _flush_events(self) -> None:
+        """Run due scheduled actions; raise ConnectionError once the session is closed."""
+        now = time.time()
+        due = [item for item in self._events if item[0] <= now]
+        self._events = [item for item in self._events if item[0] > now]
+        for _, action in due:
+            action()
+            if self._closed:
+                raise ConnectionError("sim ended the session")
+
+    def _emit(self, cmd: xiaomi_pb2.Command) -> None:
+        self._send_data(OP_WRITE_ENC, cmd.SerializeToString())
+
+    @staticmethod
+    def _command(ctype: int, subtype: int, body: str) -> xiaomi_pb2.Command:
+        cmd = xiaomi_pb2.Command(type=ctype, subtype=subtype)
+        text_format.Parse(body, cmd)
+        return cmd
+
+    def _read_frame(self, timeout: float = READ_TIMEOUT) -> tuple[int, int, bytes] | None:
+        """Read one frame, waking early to run a scheduled event; None on timeout."""
+        end = time.time() + timeout
+        while True:
+            res = parse_v2(self.link.buf)
+            if res is not None:
+                ptype, seq, payload, used = res
+                self.link.buf = self.link.buf[used:]
+                if ptype is None:  # junk / CRC skip
+                    continue
+                return ptype, seq, payload
+            now = time.time()
+            if now >= end:
+                return None
+            wait = end - now
+            nxt = self._next_event()
+            if nxt is not None:
+                wait = min(wait, max(0.0, nxt - now))
+            if wait <= 0:
+                return None
+            if not self.link.fill(wait):
+                return None
 
     def _release(self, seq: int) -> None:
         """Release tracked frames up to and including *seq* (an ACK from the client)."""
@@ -316,11 +374,66 @@ class WatchSim:
 
     def _dispatch_loop(self) -> None:
         while True:
-            op, cmd = self._recv_command()
-            if op == OP_READ:  # a read on channel 1 is ACKed but unanswered, like channel 2
-                log(f"sim: OP_READ ignored ({cmd.type}/{cmd.subtype})")
-                continue
-            self._answer(cmd)
+            self._flush_events()
+            frame = self._read_frame()
+            if frame is not None:
+                self._handle_frame(*frame)
+
+    def _handle_frame(self, ptype: int, seq: int, payload: bytes) -> None:
+        if ptype == T_ACK:
+            self._release(seq)
+        elif ptype == T_NACK:
+            self._retransmit_all()
+        elif ptype == T_DATA and self._ack_client_data(seq):
+            self._process_command(payload)
+
+    def _process_command(self, payload: bytes) -> None:
+        if len(payload) < 2:
+            return
+        ch, op = payload[0] & 0x0F, payload[1]
+        data = payload[2:]
+        if op == OP_WRITE_ENC:
+            data = self.sess.decrypt_v2(data)
+        cmd = xiaomi_pb2.Command()
+        try:
+            cmd.ParseFromString(data)
+        except Exception:  # noqa: BLE001 - a non-Command payload is dropped like the LCPU
+            return
+        log(f"sim recv {cmd.type}/{cmd.subtype} on ch{ch}")
+        if op == OP_READ:  # a read on channel 1 is ACKed but unanswered, like channel 2
+            log(f"sim: OP_READ ignored ({cmd.type}/{cmd.subtype})")
+            return
+        self._answer(cmd)
+        self._side_effects(cmd)
+
+    def _side_effects(self, cmd: xiaomi_pb2.Command) -> None:
+        """Timed follow-ups: the 8/45 live stream and the 2/18 find-device alert end."""
+        key = (cmd.type, cmd.subtype)
+        if key == (8, 45):
+            self._start_realtime_stream()
+        elif key == (2, 18):
+            body = "system { findDevice: 1 }"
+            self._schedule(self.FIND_DEVICE_DELAY, lambda: self._emit(self._command(2, 18, body)))
+
+    def _start_realtime_stream(self, interval: float | None = None) -> None:
+        """Emit an unsolicited 8/47 realTimeStats every *interval* seconds until teardown."""
+        if self._streaming:
+            return
+        self._streaming = True
+        interval = self.REALTIME_INTERVAL if interval is None else interval
+        # A snapshot: the watch was not worn, so heartRate reads 0.
+        body = "health { realTimeStats { steps: 0 calories: 0 heartRate: 0 } }"
+
+        def tick() -> None:
+            self._emit(self._command(8, 47, body))
+            self._schedule(interval, tick)
+
+        self._schedule(interval, tick)
+
+    def _teardown(self) -> None:
+        """End the session the way the watch does: close the link."""
+        self._closed = True
+        self.link.close()
 
     def serve(self) -> None:
         """Run the full server: handshake then dispatch, until the link closes."""
@@ -328,6 +441,8 @@ class WatchSim:
             self._version_probe()
             self._session_start()
             self._authenticate()
+            if self._session_seconds is not None:
+                self._schedule(self._session_seconds, self._teardown)
             self._dispatch_loop()
         except ConnectionError:
             return
@@ -366,6 +481,13 @@ def main() -> None:
         help="Per-command wait for a response (default 8)",
     )
     p.add_argument(
+        "--session-seconds",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="Close the simulated session this long after auth (default: never)",
+    )
+    p.add_argument(
         "--capture",
         nargs="?",
         const="",
@@ -391,7 +513,7 @@ def main() -> None:
     if capture:
         print(f"Capturing every frame to {capture.path}")
 
-    sim = WatchSim(secret, SocketLink(right))
+    sim = WatchSim(secret, SocketLink(right), session_seconds=a.session_seconds)
     thread = threading.Thread(target=sim.serve, daemon=True)
     thread.start()
 

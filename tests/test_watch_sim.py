@@ -8,6 +8,7 @@ prove the handshake and wrong-key rejection end to end. No Bluetooth, no watch.
 import socket
 import struct
 import threading
+import time
 
 import pytest
 from google.protobuf import text_format
@@ -146,10 +147,12 @@ def test_widget_parts_responder():
 # --------------------------------------------------------------------------- integration
 
 
-def _run(secret: bytes = SECRET) -> tuple[socket.socket, threading.Thread, XiaomiWatch]:
+def _run(
+    secret: bytes = SECRET, **sim_kwargs: object
+) -> tuple[socket.socket, threading.Thread, XiaomiWatch]:
     """Start a simulator on one end of a socketpair and return (client_sock, sim_thread, client)."""
     left, right = socket.socketpair()
-    sim = WatchSim(secret, SocketLink(right))
+    sim = WatchSim(secret, SocketLink(right), **sim_kwargs)
     thread = threading.Thread(target=sim.serve, daemon=True)
     thread.start()
     watch = XiaomiWatch("00:00:00:00:00:00", CH_PROTOBUF, secret)
@@ -170,6 +173,10 @@ def test_client_against_sim():
         assert info is not None
         assert info.system.deviceInfo.unknown3 == "(null)"
 
+        unlock = watch.request(2, 19)
+        assert unlock is not None
+        assert unlock.HasField("system")
+
         unknown = watch.request(2, 999)
         assert unknown is not None
         assert unknown.status == 1
@@ -188,6 +195,53 @@ def test_wrong_key_is_rejected():
     try:
         with pytest.raises(RuntimeError, match="HMAC mismatch"):
             watch.connect(link=SocketLink(left))
+    finally:
+        watch.close()
+        left.close()
+        thread.join(timeout=1)
+
+
+def test_845_starts_the_realtime_stream(monkeypatch):
+    monkeypatch.setattr(WatchSim, "REALTIME_INTERVAL", 0.2)
+    left, thread, watch = _run()
+    try:
+        watch.connect(link=SocketLink(left))
+        watch.send_command(xiaomi_pb2.Command(type=8, subtype=45))
+        stats = watch.wait_for(8, 47, timeout=3)
+        assert stats is not None
+        assert stats.health.HasField("realTimeStats")
+    finally:
+        watch.close()
+        left.close()
+        thread.join(timeout=1)
+
+
+def test_218_schedules_the_find_device_end(monkeypatch):
+    monkeypatch.setattr(WatchSim, "FIND_DEVICE_DELAY", 0.3)
+    left, thread, watch = _run()
+    try:
+        watch.connect(link=SocketLink(left))
+        assert watch.request(2, 18) is not None  # immediate status: 0
+        follow = None
+        for _ in range(4):  # the sim emits findDevice: 1 shortly after the ring starts
+            candidate = watch.wait_for(2, 18, timeout=1)
+            if candidate is not None and candidate.system.findDevice == 1:
+                follow = candidate
+                break
+        assert follow is not None
+    finally:
+        watch.close()
+        left.close()
+        thread.join(timeout=1)
+
+
+def test_session_teardown_closes_the_link():
+    left, thread, watch = _run(session_seconds=2.0)
+    try:
+        watch.connect(link=SocketLink(left))
+        time.sleep(2.5)  # the sim closes 2 s after auth
+        with pytest.raises((ConnectionError, OSError)):
+            watch.request(2, 1)
     finally:
         watch.close()
         left.close()

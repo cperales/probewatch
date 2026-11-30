@@ -359,9 +359,11 @@ DEFAULT_RESPONSES: dict[tuple[int, int], str | Responder] = {
     # write acknowledgements, from commands-tested.md (not re-sent to avoid side effects)
     (2, 15): "status: 0",
     (2, 18): "status: 0",
+    (2, 19): "system {}",  # authorize-unlock status: empty, verified live 2026-12-01
     (17, 5): "schedule { ackId: 0 }",
 }
 
 # Commands the watch ACKs at transport level but does not answer (commands-tested.md).
-# 2/25 (raise-to-wake set), 8/3 (past activity), 17/6/17/16 (weekday info, alert/dismiss).
-SILENT: set[tuple[int, int]] = {(2, 25), (8, 3), (8, 30), (17, 6), (17, 16)}
+# 2/25 (raise-to-wake set), 8/3 (past activity), 8/45 (starts the 8/47 stream, no reply),
+# 17/6/17/16 (weekday info, alert/dismiss).
+SILENT: set[tuple[int, int]] = {(2, 25), (8, 3), (8, 30), (8, 45), (17, 6), (17, 16)}
