@@ -50,34 +50,25 @@ import struct
 import sys
 import time
 import zlib
+from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 from google.protobuf import text_format
 
+from spp_log import is_verbose, log, set_verbose
 from watch_secrets import resolve_mac
+from xiaomi_protos import wear_account_pb2, xiaomi_pb2
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(HERE, "xiaomi_pb"))
-import xiaomi_pb2  # noqa: E402  (generated from proto/ with grpc_tools.protoc)
-from xiaomi import wear_account_pb2  # noqa: E402
-
-KEY_FILE = os.path.join(ROOT, "secrets", "auth_key.txt")
-VERBOSE = False
-
-
-def log(*a):
-    if VERBOSE:
-        print("   ·", *a)
-
+ROOT = Path(__file__).resolve().parent.parent
+KEY_FILE = ROOT / "secrets" / "auth_key.txt"
 
 # --------------------------------------------------------------------------- capture
-CAPTURE_DIR = os.path.join(ROOT, "captures")
+CAPTURE_DIR = ROOT / "captures"
 
 
-def default_capture_path() -> str:
-    return os.path.join(CAPTURE_DIR, time.strftime("%Y%m%dT%H%M%S") + ".ndjson")
+def default_capture_path() -> Path:
+    return CAPTURE_DIR / (time.strftime("%Y%m%dT%H%M%S") + ".ndjson")
 
 
 class Capture:
@@ -89,11 +80,10 @@ class Capture:
     moment the file was opened, which is what makes reply-vs-periodic analysis possible.
     """
 
-    def __init__(self, path: str):
-        directory = os.path.dirname(os.path.abspath(path))
-        os.makedirs(directory, exist_ok=True)
-        self.path = path
-        self._fh = open(path, "w", encoding="utf-8")  # noqa: SIM115 - kept open for the run
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._fh = open(self.path, "w", encoding="utf-8")  # noqa: SIM115 - kept open for the run
         self._start = time.time()
 
     def frame(
@@ -119,7 +109,7 @@ class Capture:
         self._fh.write(json.dumps(record) + "\n")
         self._fh.flush()  # a crash must not cost the frames captured so far
 
-    def close(self):
+    def close(self) -> None:
         self._fh.close()
 
 
@@ -1233,7 +1223,7 @@ class XiaomiWatch:
                 print(
                     f"[{cmd.type}/{cmd.subtype}] {text_format.MessageToString(cmd, as_one_line=True)}"
                 )
-            if VERBOSE:
+            if is_verbose():
                 print(
                     f"  [window] tx_base={self.tx_base} tx_next={self.tx_next} "
                     f"rx_expect={self.rx_expect} pending={self.pending_count}",
@@ -1253,7 +1243,7 @@ class XiaomiWatch:
             self.link.close()
 
 
-def load_key(path: str) -> bytes:
+def load_key(path: str | Path) -> bytes:
     try:
         with open(path) as f:
             k = f.read().strip().lower().removeprefix("0x")
@@ -1277,7 +1267,6 @@ def build_command(ctype: int, subtype: int, payload_text: str | None = None) -> 
 
 
 def main():
-    global VERBOSE
     p = argparse.ArgumentParser(
         description="Console for Xiaomi SPP v2: send commands, listen for responses."
     )
@@ -1376,7 +1365,7 @@ def main():
         help="Record every frame to PATH as NDJSON (default: captures/<timestamp>.ndjson)",
     )
     a = p.parse_args()
-    VERBOSE = a.verbose
+    set_verbose(a.verbose)
 
     # Validate: a body only makes sense for exactly one --send
     if a.payload and not a.send:
