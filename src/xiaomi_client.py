@@ -648,6 +648,75 @@ def build_command(ctype: int, subtype: int, payload_text: str | None = None) -> 
     return cmd
 
 
+def _run_sends(
+    watch: XiaomiWatch,
+    send_pairs: list[tuple[int, int]],
+    payload: str | None,
+    opcode: int,
+    timeout: float,
+) -> None:
+    """Send one or more commands, each waiting for its response."""
+    for ctype, subtype in send_pairs:
+        cmd = build_command(ctype, subtype, payload)
+        print(f"Sending command {ctype}/{subtype} on ch{watch.l2_channel} ({opcode}) ...")
+        frame = watch.send_raw(opcode, cmd.SerializeToString(), timeout)
+        if frame is None:
+            print("send window still full, skipping this command")
+            continue
+        r = watch.wait_for(ctype, subtype, timeout)
+        if r is None:
+            print("(no answer)")
+            if len(send_pairs) == 1 and not payload:
+                sys.exit(1)  # a lone send that expects an answer failed
+            continue
+        print(f"Response: {text_format.MessageToString(r, as_one_line=True)}")
+
+
+def _run_ota_require(watch: XiaomiWatch, timeout: float) -> None:
+    """Send the read-only HyperOS OTA REQUIRE handshake on channel 6."""
+    print("Sending OTA REQUIRE (5A 0A 00) on channel 6 ...")
+    with watch.use_channel(CH_OTA):
+        frame = watch.send_raw(OP_WRITE, ota_require_segment(), timeout)
+    if frame is None:
+        print("send window still full, aborting the OTA probe")
+    else:
+        end = time.time() + timeout
+        while time.time() < end and not watch.ota_replies:
+            watch._pump(min(1.0, end - time.time()))
+        if not watch.ota_replies:
+            print("(no OTA reply)")
+
+
+def _run_mass_push(watch: XiaomiWatch, path: str) -> None:
+    """Push a firmware file over the mass channel (2)."""
+    print(f"Pushing {path} over the mass channel ...")
+    with open(path, "rb") as fh:
+        mass_push(watch, fh.read())
+
+
+def _run_watchface_push(watch: XiaomiWatch, path: str, face_id: str) -> None:
+    """Push a watchface .bin file (type 1): 4/4 pre-install + file transfer."""
+    print(f"Pushing {path} as a watchface ...")
+    with open(path, "rb") as fh:
+        wf_data = fh.read()
+    if not face_id:
+        try:
+            from watchface_bin import WatchFaceInfo
+
+            info = WatchFaceInfo.inspect_bytes(wf_data)
+            face_id = info.id or ""
+            print(f"[wf] extracted face_id: {face_id!r}")
+        except Exception:
+            pass
+    watchface_push(watch, wf_data, face_id=face_id)
+
+
+def _run_listen(watch: XiaomiWatch, seconds: float, keepalive: float) -> None:
+    """Connect and listen for unsolicited frames."""
+    print(f"Listening for {seconds} seconds ...")
+    watch.listen(seconds, keepalive)
+
+
 def main():
     p = argparse.ArgumentParser(
         description="Console for Xiaomi SPP v2: send commands, listen for responses."
@@ -770,66 +839,15 @@ def main():
     try:
         w.connect()
 
-        # --send: one or more commands, each waiting for its response
-        for ctype, subtype in a.send or []:
-            cmd = build_command(ctype, subtype, a.payload)
-            print(f"Sending command {ctype}/{subtype} on ch{a.l2_channel} ({a.opcode}) ...")
-            frame = w.send_raw(opcode, cmd.SerializeToString(), a.timeout)
-            if frame is None:
-                print("send window still full, skipping this command")
-                continue
-            r = w.wait_for(ctype, subtype, a.timeout)
-            if r is None:
-                print("(no answer)")
-                if len(a.send) == 1 and not a.listen:
-                    sys.exit(1)  # a lone send that expects an answer failed
-                continue
-            print(f"Response: {text_format.MessageToString(r, as_one_line=True)}")
-
-        # --ota-require: the read-only HyperOS OTA handshake (channel 6, 0x5A framing)
+        _run_sends(w, a.send or [], a.payload, opcode, a.timeout)
         if a.ota_require:
-            print("Sending OTA REQUIRE (5A 0A 00) on channel 6 ...")
-            with w.use_channel(CH_OTA):
-                frame = w.send_raw(OP_WRITE, ota_require_segment(), a.timeout)
-            if frame is None:
-                print("send window still full, aborting the OTA probe")
-            else:
-                end = time.time() + a.timeout
-                while time.time() < end and not w.ota_replies:
-                    w._pump(min(1.0, end - time.time()))
-                if not w.ota_replies:
-                    print("(no OTA reply)")
-                    if not a.listen:
-                        sys.exit(1)
-
-        # --mass-push: the ota_type = 2 file push (prepare + DataUpload + raw channel-2 bytes)
+            _run_ota_require(w, a.timeout)
         if a.mass_push:
-            print(f"Pushing {a.mass_push} over the mass channel ...")
-            with open(a.mass_push, "rb") as fh:
-                mass_push(w, fh.read(), fw_version=a.fw_version)
-
-        # --watchface-push: the built-in watchface install path (4/4 + file type 1)
+            _run_mass_push(w, a.mass_push)
         if a.watchface_push:
-            print(f"Pushing {a.watchface_push} as a watchface ...")
-            with open(a.watchface_push, "rb") as fh:
-                wf_data = fh.read()
-            # Extract face_id from the .bin if not provided
-            face_id = a.watchface_id
-            if not face_id:
-                try:
-                    from watchface_bin import WatchFaceInfo
-
-                    info = WatchFaceInfo.inspect_bytes(wf_data)
-                    face_id = info.id or ""
-                    print(f"[wf] extracted face_id: {face_id!r}")
-                except Exception:
-                    pass
-            watchface_push(w, wf_data, face_id=face_id)
-
-        # --listen: connect and listen for unsolicited frames
+            _run_watchface_push(w, a.watchface_push, a.watchface_id)
         if a.listen:
-            print(f"Listening for {a.listen} seconds ...")
-            w.listen(a.listen, a.keepalive)
+            _run_listen(w, a.listen, a.keepalive)
 
     except ConnectionResetError:
         # The watch closes an SPP session after roughly 25 s; a capture keeps what it got.
