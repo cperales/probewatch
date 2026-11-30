@@ -119,6 +119,11 @@ answers and `13/0` factory mode is silent, while `13/2` log dump and `13/11` deb
 return `status: 1` (rejected); none dispatches into the finsh table. The command catalogue is
 in [commands-internal.md](commands-internal.md#type-13--factory-self-check-and-debug).
 
+## Flashing routes
+
+Whether a custom image could be installed, and the go/no-go for a firmware fork, is the
+[flashing-routes matrix](firmware-flashing.md).
+
 ## Battery and state readings
 
 | Reading | Source |

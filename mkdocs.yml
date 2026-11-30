@@ -56,6 +56,7 @@ nav:
       - ota.md
   - Firmware:
       - firmware.md
+      - firmware-flashing.md
       - sound-alarms.md
       - alarm-scheduler.md
       - firmware-upstreams.md

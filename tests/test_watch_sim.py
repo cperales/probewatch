@@ -1,0 +1,124 @@
+"""Tests for the watch-side protocol simulator (`src/watch_sim.py`).
+
+The fast tests cover the pure logic (v1 framing, session config, dispatch + encryption);
+the two slow tests run the real client against an in-process simulator over a socketpair to
+prove the handshake and wrong-key rejection end to end. No Bluetooth, no watch.
+"""
+
+import socket
+import struct
+import threading
+
+import pytest
+
+from spp_crypto import Session
+from spp_wire import (
+    CH_PROTOBUF,
+    OP_WRITE_ENC,
+    T_DATA,
+    parse_session_config,
+    parse_v1,
+    parse_v2,
+)
+from watch_sim import WATCH_CONFIG, SocketLink, WatchSim, _v1_response
+from xiaomi_client import XiaomiWatch
+from xiaomi_protos import xiaomi_pb2
+
+SECRET = bytes(range(16))  # a fixed 16-byte fake auth key
+
+
+class _FakeLink:
+    """A link that only records what the sim sends, for the dispatch unit test."""
+
+    def __init__(self) -> None:
+        self.buf = b""
+        self.sent: list[bytes] = []
+
+    def send(self, data: bytes) -> None:
+        self.sent.append(data)
+
+    def fill(self, timeout: float) -> bool:
+        return False
+
+    def close(self) -> None:
+        pass
+
+
+# --------------------------------------------------------------------------- pure logic
+
+
+def test_v1_response_roundtrip():
+    frame = _v1_response(b"\x02\x00\x5f")
+    pkt, used = parse_v1(frame)
+    assert pkt is not None
+    assert pkt["channel"] == 0
+    assert pkt["payload"] == b"\x02\x00\x5f"
+    assert used == len(frame)
+
+
+def test_watch_config_advertises_txwin_three():
+    cfg = parse_session_config(WATCH_CONFIG)
+    assert struct.unpack_from("<H", cfg[3])[0] == 3
+
+
+def test_answer_echoes_type_subtype_and_encrypts():
+    sim = WatchSim(SECRET, _FakeLink())
+    sim.sess = Session(SECRET)
+    sim.sess.enc_key = bytes(range(16))
+    sim.sess.dec_key = bytes(range(16, 32))
+    sim._answer(xiaomi_pb2.Command(type=2, subtype=999))  # unknown -> default status: 1
+
+    ptype, _seq, payload, _used = parse_v2(sim.link.sent[0])
+    assert ptype == T_DATA
+    assert payload[0] & 0x0F == CH_PROTOBUF
+    assert payload[1] == OP_WRITE_ENC
+    plain = sim.sess.encrypt_v2(payload[2:])  # CTR is its own inverse
+    cmd = xiaomi_pb2.Command()
+    cmd.ParseFromString(plain)
+    assert cmd.type == 2 and cmd.subtype == 999 and cmd.status == 1
+
+
+# --------------------------------------------------------------------------- integration
+
+
+def _run(secret: bytes = SECRET) -> tuple[socket.socket, threading.Thread, XiaomiWatch]:
+    """Start a simulator on one end of a socketpair and return (client_sock, sim_thread, client)."""
+    left, right = socket.socketpair()
+    sim = WatchSim(secret, SocketLink(right))
+    thread = threading.Thread(target=sim.serve, daemon=True)
+    thread.start()
+    watch = XiaomiWatch("00:00:00:00:00:00", CH_PROTOBUF, secret)
+    return left, thread, watch
+
+
+def test_client_against_sim():
+    left, thread, watch = _run()
+    try:
+        watch.connect(link=SocketLink(left))
+
+        battery = watch.request(2, 1)
+        assert battery is not None
+        assert battery.system.power.battery.level == 100
+
+        unknown = watch.request(2, 999)
+        assert unknown is not None
+        assert unknown.status == 1
+
+        silent = watch.request(8, 3, timeout=1)
+        assert silent is None
+    finally:
+        watch.close()
+        left.close()
+        thread.join(timeout=1)
+
+
+def test_wrong_key_is_rejected():
+    left, thread, watch = _run()
+    watch.sess.secret = bytes([0xFF] * 16)  # a key the simulator does not have
+    try:
+        with pytest.raises(RuntimeError, match="HMAC mismatch"):
+            watch.connect(link=SocketLink(left))
+    finally:
+        watch.close()
+        left.close()
+        thread.join(timeout=1)

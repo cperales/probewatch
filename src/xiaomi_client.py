@@ -493,9 +493,14 @@ class XiaomiWatch:
         return None
 
     # -- connection steps
-    def connect(self):
-        print(f"[1] RFCOMM connect {self.mac} channel {SPP_CHANNEL} (SPP) ...")
-        self.link = Rfcomm(self.mac, SPP_CHANNEL)
+    def connect(self, link: object | None = None):
+        # `link` is a duck-typed byte link (Rfcomm or watch_sim.SocketLink). It is injected
+        # by the simulator and the tests so the client can run without the watch.
+        if link is None:
+            print(f"[1] RFCOMM connect {self.mac} channel {SPP_CHANNEL} (SPP) ...")
+            self.link = Rfcomm(self.mac, SPP_CHANNEL)
+        else:
+            self.link = link
 
         print("[2] SPP version probe ...")
         self.link.send(V1_VERSION_REQUEST)
