@@ -58,6 +58,7 @@ def test_v1_response_roundtrip():
 
 def test_watch_config_advertises_txwin_three():
     cfg = parse_session_config(WATCH_CONFIG)
+    assert cfg[1] == b"\x02\x00\x5f"  # the SPP version the watch reports
     assert struct.unpack_from("<H", cfg[3])[0] == 3
 
 
@@ -98,7 +99,8 @@ def test_client_against_sim():
 
         battery = watch.request(2, 1)
         assert battery is not None
-        assert battery.system.power.battery.level == 100
+        assert battery.system.power.battery.level == 98
+        assert battery.system.power.battery.lastCharge.state == 0
 
         unknown = watch.request(2, 999)
         assert unknown is not None

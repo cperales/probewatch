@@ -58,7 +58,7 @@ it is.
 
 | Parameter | Client → watch | Watch → client [hw 2.2.110 2026-11-20] |
 |---|---|---|
-| Version | 1.0.0 | |
+| Version | 1.0.0 | `02 00 5f` [hw 2.2.111 2026-11-30] |
 | Max packet (MPS) | `0xFC00` (64512 B) | `0x8000` (32768 B) |
 | TX window | 32 | 3 |
 | Send timeout | 10000 ms | 16000 ms |

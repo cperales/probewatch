@@ -11,7 +11,7 @@ knows can still answer `status: 1`.
 
 | Command | Result | Source |
 |---|---|---|
-| `2/1` battery | `level: 100, state: 3` | |
+| `2/1` battery | `level: 100, state: 3`; 2.2.111 adds `lastCharge { state, timestampSeconds }` | [hw 2.2.111 2026-11-30] |
 | `2/2` device info | serial, firmware, model | |
 | `2/14` setting 2 | `dndSync` and notification settings | |
 | `2/14` setting 1 | `wakeScreen`/`onlyWhenPhoneLocked`/`onlyWhenWorn` | |
@@ -121,11 +121,6 @@ Bleak (`src/dlvp_probe.py`) could not hold LE discovery (0 services / "device di
 
 ## Next probes
 
-```bash
-uv run python src/xiaomi_client.py --send 2 19          # authorize-unlock (laptop)
-uv run python src/xiaomi_client.py --send 2 65          # always-on display
-uv run python src/xiaomi_client.py --send 8 61          # sleep rhythm monitor
-```
-
-Start with ids whose payload is empty or a single integer: even a silent answer shows the watch
-knows the id. Record the results here (see "Recording a finding" in `AGENTS.md`).
+Untested ids: `2/19` (authorize-unlock), `2/65` (always-on display), `8/61` (sleep rhythm).
+Start with empty or single-integer payloads; even a silent answer shows the watch knows the id.
+Record results here (see "Recording a finding" in `AGENTS.md`).

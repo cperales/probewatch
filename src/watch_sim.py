@@ -57,9 +57,9 @@ WATCH_CONFIG = bytes(
         1,
         0x03,
         0x00,
-        0x01,
+        0x02,
         0x00,
-        0x00,  # version 1.0.0
+        0x5F,  # version 02 00 5f, the SPP version the v1 probe also reports
         2,
         0x02,
         0x00,
@@ -84,7 +84,11 @@ DEVICE_CAPABILITY = 52851550
 # Seeded command responses, as text_format bodies parsed into a Command whose type/subtype
 # echo the request. Grown by diffing against real captures; unknown ids answer the default.
 DEFAULT_RESPONSES: dict[tuple[int, int], str] = {
-    (2, 1): "system { power { battery { level: 100 state: 3 } } }",
+    # `lastCharge` was missing from commands-tested.md until a 2.2.111 capture (2026-11-30).
+    (2, 1): (
+        "system { power { battery { level: 98 state: 2"
+        " lastCharge { state: 0 timestampSeconds: 1795905105 } } } }"
+    ),
     (2, 2): 'system { deviceInfo { serialNumber: "SIM" firmware: "2.2.111" model: "M2351W1" } }',
     (
         2,
