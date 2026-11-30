@@ -241,6 +241,93 @@ def _respond_workout_types(_cmd: xiaomi_pb2.Command) -> str:
     return f"system {{ workoutTypes {{ {entries} unknown2: 1 }} }}"
 
 
+# 2/53: the widget-part catalogue (69 entries, Spanish locale on this watch). A responder keeps
+# the seed compact; the titles are locale/device state and will differ on another watch.
+_WIDGET_PARTS = (
+    (1, 2, 3089, "Estadísticas"),
+    (2, 2, 3105, "Estadísticas"),
+    (1, 2, 3090, "Pasos"),
+    (1, 2, 3346, "Pasos"),
+    (2, 2, 3106, "Pasos"),
+    (2, 2, 3362, "Pasos"),
+    (1, 2, 3091, "Calorías"),
+    (1, 2, 3347, "Calorías"),
+    (2, 2, 3107, "Calorías"),
+    (2, 2, 3363, "Calorías"),
+    (1, 2, 3093, "Movimiento"),
+    (1, 2, 3349, "Movimiento"),
+    (2, 2, 3109, "Movimiento"),
+    (2, 2, 3365, "Movimiento"),
+    (1, 2, 3092, "Levantado"),
+    (1, 2, 3348, "Levantado"),
+    (2, 2, 3108, "Levantado"),
+    (2, 2, 3364, "Levantado"),
+    (1, 3, 4113, "Ritmo cardíaco"),
+    (1, 3, 4369, "Ritmo cardíaco"),
+    (2, 3, 4130, "Ritmo cardíaco"),
+    (2, 3, 4386, "Ritmo cardíaco"),
+    (4, 3, 4162, "Ritmo cardíaco"),
+    (1, 20, 7185, "SpO₂"),
+    (1, 20, 7441, "SpO₂"),
+    (2, 20, 7202, "SpO₂"),
+    (2, 20, 7458, "SpO₂"),
+    (4, 20, 7234, "SpO₂"),
+    (1, 4, 6161, "Estrés"),
+    (1, 4, 6417, "Estrés"),
+    (2, 4, 6178, "Estrés"),
+    (2, 4, 6434, "Estrés"),
+    (4, 4, 6209, "Estrés"),
+    (1, 6, 8209, "Sueño"),
+    (1, 6, 8465, "Sueño"),
+    (2, 6, 8225, "Sueño"),
+    (2, 6, 8481, "Sueño"),
+    (4, 6, 8257, "Sueño"),
+    (1, 16, 2065, "Entrenamiento"),
+    (1, 16, 2321, "Entrenamiento"),
+    (2, 16, 2081, "Entrenamiento"),
+    (2, 16, 2337, "Entrenamiento"),
+    (1, 9, 18450, "Eventos"),
+    (1, 9, 18706, "Eventos"),
+    (2, 9, 18465, "Eventos"),
+    (1, 13, 10257, "Tiempo"),
+    (1, 13, 10513, "Tiempo"),
+    (2, 13, 10273, "Tiempo"),
+    (2, 13, 10529, "Tiempo"),
+    (1, 18, 14353, "Música"),
+    (1, 18, 14609, "Música"),
+    (2, 18, 14369, "Música"),
+    (2, 18, 14625, "Música"),
+    (1, 23, 17, "Batería"),
+    (1, 12, 17425, "Temporizador"),
+    (2, 12, 17442, "Temporizador"),
+    (1, 29, 24593, "Puntuación de Vitalidad"),
+    (1, 29, 24849, "Puntuación de Vitalidad"),
+    (2, 29, 24609, "Puntuación de Vitalidad"),
+    (2, 29, 24865, "Puntuación de Vitalidad"),
+    (4, 29, 24641, "Puntuación de Vitalidad"),
+    (1, 7, 5137, "Respiración"),
+    (1, 7, 5393, "Respiración"),
+    (2, 7, 5153, "Respiración"),
+    (2, 7, 5409, "Respiración"),
+    (1, 11, 16401, "Cronómetro"),
+    (1, 10, 25617, "Alarma"),
+    (1, 5, 18, "Linterna"),
+    (4, 19, 11330, "Alexa"),
+)
+
+
+# Four "Entrenamiento" parts carry an explicit `subType: 0`; the rest omit it.
+_WIDGET_PARTS_SUBTYPE0 = {(1, 16, 2065), (1, 16, 2321), (2, 16, 2081), (2, 16, 2337)}
+
+
+def _respond_widget_parts(_cmd: xiaomi_pb2.Command) -> str:
+    parts = []
+    for t, f, i, title in _WIDGET_PARTS:
+        sub = " subType: 0" if (t, f, i) in _WIDGET_PARTS_SUBTYPE0 else ""
+        parts.append(f'widgetPart {{ type: {t} function: {f} id: {i} title: "{title}"{sub} }}')
+    return f"system {{ widgetParts {{ {' '.join(parts)} }} }}"
+
+
 def _respond_misc_setting_get(cmd: xiaomi_pb2.Command) -> str | None:
     """2/14: the reply is a miscSettingSet-shaped snapshot that depends on `setting`."""
     setting = cmd.system.miscSettingGet.setting
@@ -302,6 +389,47 @@ DEFAULT_RESPONSES: dict[tuple[int, int], str | Responder] = {
         " repeatMode: 0 enabled: false smart: 2 } }"
         " maxAlarms: 10 unknown4: 1 } }"
     ),
+    # device-state snapshots from the 2026-11-30 capture (differ with user config and locale)
+    (4, 0): (
+        'watchface { watchfaceList { watchface { id: "120917343714" name: "Swirl"'
+        ' active: false canDelete: false unknown11: 0 } watchface { id: "120917343716"'
+        ' name: "Dynamic data" active: false canDelete: false unknown11: 0 } watchface'
+        ' { id: "120917343715" name: "Step space" active: true canDelete: false unknown11: 0 }'
+        ' watchface { id: "120917344160" name: "Twilight" active: false canDelete: true'
+        ' unknown6: 1 unknown11: 0 } watchface { id: "120917343665" name: "Light burst"'
+        " active: false canDelete: true unknown6: 1 unknown11: 0 } watchface"
+        ' { id: "120917399999" name: "Pip-Boy" active: false canDelete: true'
+        " unknown6: 1 unknown11: 0 } } }"
+    ),
+    # the out-of-range times match the real watch; the HourMinute mapping is known-broken here
+    (8, 12): (
+        "health { standingReminder { enabled: true start { hour: 14 minute: 96 }"
+        " end { hour: 14 minute: 96 } dnd: true dndStart { hour: 17 minute: 2 }"
+        " dndEnd { hour: 160 minute: 30 } } }"
+    ),
+    (2, 51): (
+        "system { widgetScreens { widgetScreen { id: 1 layout: 2 widgetPart { type: 2"
+        ' function: 13 id: 10273 title: "Tiempo" appId: "" unknown7: "" } widgetPart'
+        ' { type: 1 function: 6 id: 8465 title: "Sueño" appId: "" unknown7: "" } widgetPart'
+        ' { type: 1 function: 16 id: 2321 title: "Correr al aire libre" subType: 1'
+        ' appId: "" unknown7: "" } } widgetScreen { id: 2 layout: 1 widgetPart { type: 1'
+        ' function: 3 id: 4113 title: "Ritmo cardíaco" appId: "" unknown7: "" } widgetPart'
+        ' { type: 1 function: 20 id: 7441 title: "SpO₂" appId: "" unknown7: "" } widgetPart'
+        ' { type: 1 function: 7 id: 5393 title: "Respiración" appId: "" unknown7: "" }'
+        ' widgetPart { type: 1 function: 4 id: 6161 title: "Estrés" appId: "" unknown7: "" } }'
+        " widgetScreen { id: 3 layout: 128 widgetPart { type: 4 function: 19 id: 11330"
+        ' title: "Alexa" appId: "" unknown7: "" } } widgetScreen { id: 4 layout: 4'
+        ' widgetPart { type: 1 function: 10 id: 25617 title: "Alarma" appId: "" unknown7: "" }'
+        ' widgetPart { type: 1 function: 12 id: 17425 title: "Temporizador" appId: ""'
+        ' unknown7: "" } widgetPart { type: 2 function: 18 id: 14625 title: "Música"'
+        ' appId: "" unknown7: "" } } widgetsCapabilities { minWidgets: 1 maxWidgets: 4'
+        " supportedLayoutStyles: 135 } } }"
+    ),
+    (2, 53): _respond_widget_parts,
+    # write acknowledgements, from commands-tested.md (not re-sent to avoid side effects)
+    (2, 15): "status: 0",
+    (2, 18): "status: 0",
+    (17, 5): "schedule { ackId: 0 }",
 }
 
 # Commands the watch ACKs at transport level but does not answer (commands-tested.md).

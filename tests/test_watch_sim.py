@@ -130,6 +130,18 @@ def test_workout_types_responder():
     assert reply.system.workoutTypes.workoutType[0].type == 1
 
 
+def test_widget_parts_responder():
+    sim = WatchSim(SECRET, _FakeLink())
+    sim.sess = Session(SECRET)
+    sim.sess.enc_key = bytes(range(16))
+    sim.sess.dec_key = bytes(range(16, 32))
+
+    sim._answer(xiaomi_pb2.Command(type=2, subtype=53))
+    reply = _decode_sent(sim)
+    assert len(reply.system.widgetParts.widgetPart) == 69
+    assert reply.system.widgetParts.widgetPart[0].title == "Estadísticas"
+
+
 # --------------------------------------------------------------------------- integration
 
 
