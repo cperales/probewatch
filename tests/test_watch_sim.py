@@ -102,6 +102,10 @@ def test_client_against_sim():
         assert battery.system.power.battery.level == 98
         assert battery.system.power.battery.lastCharge.state == 0
 
+        info = watch.request(2, 2)
+        assert info is not None
+        assert info.system.deviceInfo.unknown3 == "(null)"
+
         unknown = watch.request(2, 999)
         assert unknown is not None
         assert unknown.status == 1

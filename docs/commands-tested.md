@@ -12,7 +12,7 @@ knows can still answer `status: 1`.
 | Command | Result | Source |
 |---|---|---|
 | `2/1` battery | `level: 100, state: 3`; 2.2.111 adds `lastCharge { state, timestampSeconds }` | [hw 2.2.111 2026-11-30] |
-| `2/2` device info | serial, firmware, model | |
+| `2/2` device info | serial, firmware, model; `unknown3` is the literal `"(null)"` | [hw 2.2.111 2026-11-30] |
 | `2/14` setting 2 | `dndSync` and notification settings | |
 | `2/14` setting 1 | `wakeScreen`/`onlyWhenPhoneLocked`/`onlyWhenWorn` | |
 | `2/24` raise-to-wake get | `raiseToWake { mode: 2 start 8:00 end 22:00 }` | |

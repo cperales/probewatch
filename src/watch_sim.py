@@ -89,7 +89,10 @@ DEFAULT_RESPONSES: dict[tuple[int, int], str] = {
         "system { power { battery { level: 98 state: 2"
         " lastCharge { state: 0 timestampSeconds: 1795905105 } } } }"
     ),
-    (2, 2): 'system { deviceInfo { serialNumber: "SIM" firmware: "2.2.111" model: "M2351W1" } }',
+    (2, 2): (
+        'system { deviceInfo { serialNumber: "SIM" firmware: "2.2.111"'
+        ' unknown3: "(null)" model: "M2351W1" } }'
+    ),
     (
         2,
         24,
@@ -368,6 +371,13 @@ def main() -> None:
         help="Listen for unsolicited frames for SECONDS after the sends",
     )
     p.add_argument(
+        "--timeout",
+        type=float,
+        default=8,
+        metavar="SECONDS",
+        help="Per-command wait for a response (default 8)",
+    )
+    p.add_argument(
         "--capture",
         nargs="?",
         const="",
@@ -397,7 +407,7 @@ def main() -> None:
     try:
         watch.connect(link=SocketLink(left))
         for ctype, subtype in a.send or []:
-            reply = watch.request(ctype, subtype)
+            reply = watch.request(ctype, subtype, timeout=a.timeout)
             if reply is None:
                 print(f"[{ctype}/{subtype}] (no answer)")
             else:
