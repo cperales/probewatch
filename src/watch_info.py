@@ -80,7 +80,7 @@ async def main(mac: str, scan_timeout: float) -> None:
         if any(c.uuid == HEART_RATE_MEAS for s in client.services for c in s.characteristics):
             print("\nListening to Heart Rate Measurement for 10s ...")
 
-            def on_hr(_, data: bytearray):
+            def on_hr(_: object, data: bytearray) -> None:
                 hr = int.from_bytes(data[1:3], "little") if data[0] & 1 else data[1]
                 print(f"   HR: {hr} bpm")
                 summary["Heart rate (last)"] = f"{hr} bpm"

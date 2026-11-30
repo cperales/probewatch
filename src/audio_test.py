@@ -113,7 +113,9 @@ def wav_seconds(path: Path) -> float:
         return w.getnframes() / w.getframerate()
 
 
-def make_beeps(path: Path, freqs=(880, 0, 1320), dur=0.25, volume=0.6) -> None:
+def make_beeps(
+    path: Path, freqs: tuple[int, ...] = (880, 0, 1320), dur: float = 0.25, volume: float = 0.6
+) -> None:
     """Short tones (0 = silence), with 10 ms fade in/out to avoid clicks."""
     frames = bytearray()
     fade = int(RATE * 0.01)

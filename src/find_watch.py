@@ -8,7 +8,7 @@ Usage: uv run python src/find_watch.py [--timeout N]
 import argparse
 import asyncio
 
-from bleak import BleakScanner
+from bleak import BleakScanner, BLEDevice
 
 XIAOMI_UUID_FRAGMENTS = ("fe95", "fee0", "fee1")
 XIAOMI_COMPANY_IDS = {0x038F: "Xiaomi", 0x0157: "Anhui Huami", 0x0B48: "Xiaomi (alt)"}
@@ -17,7 +17,7 @@ NAME_HINTS = ("redmi", "xiaomi", "watch", "mi ")
 seen = {}
 
 
-def is_xiaomi(dev, adv) -> list[str]:
+def is_xiaomi(dev: BLEDevice, adv: object) -> list[str]:
     reasons = []
     name = (adv.local_name or dev.name or "").lower()
     if any(h in name for h in NAME_HINTS):
@@ -31,7 +31,7 @@ def is_xiaomi(dev, adv) -> list[str]:
     return reasons
 
 
-def cb(dev, adv):
+def cb(dev: BLEDevice, adv: object) -> None:
     seen[dev.address] = (dev, adv)
 
 
