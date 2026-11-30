@@ -11,11 +11,11 @@ Source: tagged per line — `[apk 9.8.348i]` for the app, `[fw 2.2.111]` for the
 
 | Surface | Transport | What it verifies | Source |
 |---|---|---|---|
-| Built-in watchface | L1 file transfer type 1 + `4/4` pre-install | **4-byte magic `5A A5 34 12` only.** No signature, HMAC, CRC or size check. | `[ext Byterialab]` + `[fw 2.2.111]` |
+| Built-in watchface | L1 file transfer type 1 + `4/4` pre-install | **4-byte magic `5A A5 34 12` only.** No signature or HMAC; the mass channel that carries the file adds CRC-32 + MD5 + a declared-size check. | `[ext Byterialab]` + `[fw 2.2.111]` |
 | Dynamic app / QJS | `/dynamic_app/qjs_app/`, `qjs_wf/`, `qjs_aod/`; GUI app framework | **Unknown** — the framework and paths are present; the install/verification path is not traced. | `[fw 2.2.111]` |
-| AIShan face | L1 file transfer type 3 + `4/11` edit request | **Unknown** — the app sends `bgImageMD5` + size in `4/11`; the watch handler is not traced. | `[apk 9.8.348i]` |
-| Wear OS face | `15/3` with `FaceData.toMarket()` | **Unknown** — the watch handler is not traced. | `[apk 9.8.348i]` |
-| Third-party RPK | `20/1` prepare + L1 file transfer type 4 | **Unknown** — prepare sends packageName/versionCode/size; uninstall sends a fingerprint. Watch verification is not traced. | `[apk 9.8.348i]` + `[gb]` |
+| AIShan face | L1 file transfer type 3 + `4/11` edit request | **No signature/hash in the reachable path.** `4/11` drives the layout-edit UI (`watchface_alter_page_handle` `0x122a78a0`); the file goes over the mass channel (MD5 + CRC-32 only). | `[fw 2.2.111]` |
+| Wear OS face | `15/3` with `FaceData.toMarket()` | **Unresolved command handler** — `15/3` is `pb_dispatch` slot 15 (`0x6039a234`), a runtime-populated table absent from both images. No Wear-OS verifier string exists. | `[fw 2.2.111]` |
+| Third-party RPK | `20/1` prepare + L1 file transfer type 4 | **Unresolved command handler** — slot 20 (`0x6039a248`), same runtime table; the RPK file path shares the mass channel (MD5 + CRC-32 only). | `[fw 2.2.111]` |
 | Watchface file format | `.bin`, magic `5A A5 34 12`, resource table at `0x1C0` | The watch reads the table/image headers; no bounds check (OOB/DoS reported). | `[ext Byterialab]` |
 
 ## Built-in watchface
@@ -62,29 +62,17 @@ live widgets/slots; a purely image-based face is static. `face_slot_name_js_appl
 
 ### Measured install (2.2.111, 2026-11-29)
 
-The measured flow is **not** an L1 file transfer. The app's `sendFile(did, 1, 0, …)` maps to
-the mass channel with `DataUploadRequest.type = 16`:
-
-1. `4/4` pre-install with `{id, size, version 0}`. The reply carries a `4/4` field 9
-   (`id`, status `0`, slice length `4096`) that the vendored proto does not name.
-2. `22/0` `DataUploadRequest{type:16, md5, size}` → `DataUploadAck{errno:0, chunkSize:4096}`.
-3. Channel 2, one round: 22-byte header `00 10 <md5> <remaining u32 LE>`, the file, then
-   CRC-32 over `header || file` (4 bytes LE). The round is cut into `chunkSize-4` byte pieces,
-   each prefixed `u16 totalSegments` + `u16 segmentIndex` (1-based).
-4. `4/5` install finish: `watchfaceInstallFinish{id, code}`; code `3` (or `2`) is success.
-
-Measured result: the stock `Light burst` face and a generated `Pip-Boy` face both installed;
-`4/0` then lists `Pip-Boy` as `active: true` `[hw 2.2.111 2026-11-29]`.
+The measured flow is **not** an L1 transfer: `sendFile(did, 1, …)` maps to the mass channel
+with `DataUploadRequest.type = 16` — `4/4` pre-install, `22/0` `{type:16, md5, size}`, channel 2
+(22-byte `00 10 <md5> <remaining>` header + file + CRC-32), then `4/5` finish. Framing is in
+[mass-channel.md](mass-channel.md); the stock `Light burst` and a generated `Pip-Boy` both
+installed `[hw 2.2.111 2026-11-29]`.
 
 ## Dynamic app / QJS `[fw 2.2.111]`
 
-The LCPU has `/dynamic_app/qjs_app/`, `/dynamic_app/qjs_wf/`, `/dynamic_app/qjs_aod/`,
-`jsApplication`/`luaApplication`, a GUI app framework (`gui_app_fwk`, `gui_app_run`,
-`gui_app_create_page`, `GUI_APP_MSG_RUN_APP`), a `user_app_list`, and an app list format
-`id\tname\ticon\tentry`. The file manager has `app_fat_manager_remove_js_file`,
-`app_fat_manager_remove_c_wf_file`, `app_fat_manager_clear_dyn_file`, and the suffixes
-`_tn.bin` / `_res.so`. The JS engine's symbol names are not in the strings (only the paths and
-`QJS Syncing`), so the API and package layout are not yet characterized.
+`/dynamic_app/qjs_app|qjs_wf|qjs_aod/`, `jsApplication`/`luaApplication`, `gui_app_fwk`, a
+`user_app_list` (`id\tname\ticon\tentry`), and `app_fat_manager_*` are present; the JS API and
+package layout are not yet characterised (#20).
 
 ## AIShan / Wear OS / RPK `[apk 9.8.348i]`
 
@@ -96,6 +84,30 @@ The LCPU has `/dynamic_app/qjs_app/`, `/dynamic_app/qjs_wf/`, `/dynamic_app/qjs_
   versionCode, size)`, then `sendRpkFile` → `sendFile(did, 4, 0, …)` (file type 4);
   `unInstall(packageName, fingerprint)` sends the fingerprint. `RpkInfoList.sha` `[gb]` is
   the app identity hash; whether the watch verifies the file against it is not traced.
+
+## Watch-side handlers (#19) `[fw 2.2.111]`
+
+`pb_dispatch` `0x12208068` rejects `type > 0x17` and calls `table[type]` from a 24-entry table
+at `0x6039a1f8`; slots 4/15/20 are `0x6039a208`/`0x6039a234`/`0x6039a248`. The table is
+**runtime-populated**: the only static reference is the literal at `0x12208080`, and neither
+the LCPU nor the HCPU image contains the table bytes or a store to those slots (byte search +
+Ghidra scalar/xref search). So the exact `4/11`, `15/3` and `20/1` entries are **unresolved**;
+the two-image caveat applies.
+
+The reachable path:
+
+- `watchface_ota_header_check` `0x122a9b8c` compares only `5A A5 34 12`.
+- `watchface_read_decoded_data` `0x122a9c34` walks the 10 × 16-byte resource table; no hash.
+- `FUN_122a9bf4` checks the `0xa8`-byte header word `0x1232455a` (`5A 45 32 12`) and a style
+  word at `+0xa8`; a match returns 2 and installs.
+- The mass handler `FUN_1229c61c` (from `mass_end_handler`/`mass_channel2_data`) switches on
+  `DataUpload` type `1`/`0x10`/`0x20`/`0x30`/`0x32`, enforces the declared size, and (type 1)
+  calls the magic check.
+- The mass layer verifies **CRC-32 and MD5** (`FUN_1210feb4`, `mass_prepare_cb` `0x121101b8`).
+
+The watchface container is gated by a 4-byte magic plus transport MD5/CRC-32; **no signature
+or HMAC** is reachable. `15/3`/`20/1` have no assignable verifier (runtime slots). The HCPU
+carries only the DFU installer (`dfu_image_install_flash_lite`).
 
 ## Caveats
 
@@ -109,7 +121,8 @@ The LCPU has `/dynamic_app/qjs_app/`, `/dynamic_app/qjs_wf/`, `/dynamic_app/qjs_
 
 ## Next
 
-1. Trace the `4/11`, `15/3` and `20/1` handlers in the LCPU (#19).
+1. Resolve the `4/11`, `15/3` and `20/1` handler slots from a live boot: the `pb_dispatch`
+   table at `0x6039a1f8` is runtime-populated (see "Watch-side handlers" above) (#19).
 2. Characterize the QJS app manifest/API and the dynamic-app install path (#20).
 3. Build a third-party dynamic app (#21).
 4. Decode the slot/widget section so a generated face can use live time/date instead of
