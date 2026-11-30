@@ -46,8 +46,8 @@ are from 2.2.111.
 | Fact | Source |
 |---|---|
 | `8/45` gets no direct answer but starts `8/47` `realTimeStats { steps calories heartRate }` about once per second, on **channel 1** | |
-| During a workout (four sessions of squats): 114 frames, all on channel 1; 74 heart-rate samples from 0 to 112 bpm; `steps`/`calories` stay 0 | |
-| Worn and idle: `heartRate` is 0 for ~18 s, then 58–62 bpm; `steps`/`calories` 0 | [hw 2.2.111 2026-11-24] |
+| During a workout (four sessions of squats): 114 frames on channel 1; 74 heart-rate samples, rising with exertion; `steps`/`calories` stay 0 | |
+| Worn: `heartRate` stays 0 until the ~18 s warm-up, then reports bpm; `steps`/`calories` 0 | [hw 2.2.111 2026-12-01] |
 | `8/2` keeps answering `activityRequestFileIds: ""` before, during and after a saved workout, also with `activitySyncRequestToday { unknown1: 1 }`: activity sync looks like a file transfer that never gets queued [inferred] | |
 
 Why this matters for channels 2 and 5: [channels.md](channels.md#findings).
