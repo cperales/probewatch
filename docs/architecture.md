@@ -1,18 +1,22 @@
-# Architecture — `src/xiaomi_client.py`
+# Architecture — the SPP client
 
 How the client is built. This page describes the code; the protocol it speaks is described on
 [protocol.md](protocol.md) (frames, channels), [session.md](session.md) (auth, keys,
 encryption) and [arq.md](arq.md) (ACKs, windows).
 
-One file, five layers. Each layer is used only by the one directly above it:
+Six modules, layered. Each module is used only by the one directly above it:
 
 ```
-XiaomiWatch   connect, ARQ, dispatch, request/wait_for, listen
-  └── Session         derive_keys (HKDF), AES-CTR, AES-CCM
-        └── encode_v2 / parse_v2   SPP v2 frames, crc16_arc
-              └── parse_v1 / V1_VERSION_REQUEST   version probe
-                    └── Rfcomm      ctypes/libc socket, fill() → buf
+xiaomi_client.py   CLI, Capture, XiaomiWatch (connect, ARQ, dispatch)
+  └── mass_transfer.py   mass_push, watchface_push, reconnect
+  └── ota_codec.py   0x5A segments, 0A commands, OtaReassembler
+  └── spp_crypto.py   Session, derive_keys, AES-CTR/CCM
+  └── spp_wire.py   Rfcomm, v1 probe, v2 framing, crc16_arc
+  └── spp_log.py   log(), set_verbose()
 ```
+
+The protobuf bootstrap lives in `xiaomi_protos.py` so every module imports the bindings
+one way. `src/xiaomi_pb/` is generated from `proto/` by `make protos`.
 
 ## Layer 1 — `Rfcomm`
 

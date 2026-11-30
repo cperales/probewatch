@@ -81,43 +81,38 @@ the reversal.
 - `proto/` and `src/xiaomi_pb/` are git-ignored: run `make protos` once after cloning or
   `import xiaomi_pb2` fails.
 
-## `src/xiaomi_client.py` architecture
+## The SPP client
 
-One file, layered; each layer is used only by the one above:
+Six modules, layered; each module is used only by the one above:
 
-1. `Rfcomm`: `fill()` appends to `link.buf`; every parser consumes from its front (incomplete
-   frame → `None`, bytes are kept).
-2. SPP v1 (`parse_v1`, `V1_VERSION_REQUEST`): only the `BA DC FE … EF` version probe; aborts
-   unless the watch reports v2.
-3. SPP v2 framing (`encode_v2`/`parse_v2`): `A5 A5`, type/seq/len, CRC-16/ARC; frame types
-   NACK/ACK/SESSION/DATA; DATA payloads start `[channel, opcode]`: channels `CH_*` 1-9,
-   opcodes `OP_WRITE` 1 (plain), `OP_WRITE_ENC` 2 (encrypted), `OP_READ` 3.
-   `SESSION_START` is a byte blob captured from the official app: do not "clean it up".
-   `parse_v2` has two shapes on purpose: `None` = incomplete (wait for more bytes),
-   `(None, 0, b"", n)` = junk/CRC-skip (consume `n`); it resyncs on the next `A5 A5`.
-4. `Session`: HKDF(phone nonce ‖ watch nonce) → 64 B, first 40 used as dec key / enc key / dec
-   nonce / enc nonce; traffic is AES-CTR with the key as IV, per message; AES-CCM only for the
-   phone-info blob in auth step 3.
-5. `XiaomiWatch`: `connect()` = RFCOMM → version probe → session → 3 auth steps (always on
-   channel 1; `l2_channel` is saved and restored around them). It runs a selective-repeat
-   ARQ: `TX_WINDOW` 32 unacked frames in `_sent` (insertion order, so cumulative ACKs work
-   across the 8-bit seq wrap), resend from the first missing seq on **every** NAK, per-frame
-   10 s retransmit. Incoming ACKs are delayed (500 ms timer armed once, or `ACK_THRESHOLD`
-   pending) except on channels 1 and 8, which are ACKed at once. `_send_data` returns `None`
-   when the window is full: pump and retry, never drop. `_pump()` decrypts and queues
-   `xiaomi_pb2.Command` in `inbox`; `wait_for(type, subtype)` pops a match, `request(t, s)` =
-   empty command + wait. Only `CH_PROTOBUF` (1) and `CH_OTA` (6) are decoded; other channels
-   are logged and dropped. 16 KB frames work; one 24 KB frame closes the link (`docs/arq.md`).
-   Long form: `docs/architecture.md`.
+1. `spp_wire`: `Rfcomm.fill()` appends to `link.buf`; every parser consumes from its front
+   (incomplete frame → `None`, bytes are kept). SPP v1 (`parse_v1`, `V1_VERSION_REQUEST`):
+   only the `BA DC FE … EF` version probe; aborts unless the watch reports v2. SPP v2 framing
+   (`encode_v2`/`parse_v2`): `A5 A5`, type/seq/len, CRC-16/ARC; frame types NACK/ACK/SESSION/DATA;
+   DATA payloads start `[channel, opcode]`: channels `CH_*` 1-9, opcodes `OP_WRITE` 1 (plain),
+   `OP_WRITE_ENC` 2 (encrypted), `OP_READ` 3. `SESSION_START` is a byte blob captured from the
+   official app: do not "clean it up". `parse_v2` has two shapes on purpose: `None` = incomplete
+   (wait for more bytes), `(None, 0, b"", n)` = junk/CRC-skip (consume `n`); it resyncs on the
+   next `A5 A5`.
+2. `spp_crypto`: `Session` — HKDF(phone nonce ‖ watch nonce) → 64 B, first 40 used as dec key /
+   enc key / dec nonce / enc nonce; traffic is AES-CTR with the key as IV, per message; AES-CCM
+   only for the phone-info blob in auth step 3.
+3. `ota_codec`: channel-6 `0x5A` segments and `0A` commands; `OtaReassembler` joins the segments
+   of a multi-segment body.
+4. `mass_transfer`: `mass_push`, `watchface_push`, `reconnect` — the mass channel (2) file push
+   and watchface install. Functions over a connected `XiaomiWatch`, not methods.
+5. `xiaomi_client`: `Capture`, `XiaomiWatch` (connect, ARQ, dispatch, `send_raw`, `use_channel`),
+   CLI (`main()` dispatches to `_run_*` helpers). `load_key`, `build_command`.
+6. `spp_log`: `log()`, `set_verbose()` — the per-frame trace.
 
-Rules when extending it:
+Rules when extending the client:
 
 - `type == 1` (auth) commands go out **plaintext**, everything else encrypted (`send_command`
   decides); send non-auth commands only after `connect()` succeeds.
 - New experiments are command lines, not edits: `--send TYPE SUBTYPE [--payload text_format]`
   (repeatable; `--payload` needs exactly one `--send`), `--channel N`, `--opcode
   write|write_enc|read`, `--timeout`, `--listen SECONDS`, `--keepalive`, `--capture [PATH]`
-  (default `captures/<timestamp>.ndjson`). CLI `--send` calls `_send_data` with `--opcode`
+  (default `captures/<timestamp>.ndjson`). CLI `--send` calls `send_raw` with `--opcode`
   directly, so it does not go through `send_command`. Ids come from Gadgetbridge's
   Xiaomi Java services, response shapes from `proto/xiaomi.proto`.
 - `-v` traces every TX/RX frame in hex: the first thing to use on protocol failures.

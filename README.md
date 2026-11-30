@@ -120,11 +120,12 @@ uv run python src/audio_test.py record -s 5
 uv run python src/audio_test.py loopback -s 5
 ```
 
-## `src/xiaomi_client.py` architecture
+## The SPP client
 
-One file in five layers: RFCOMM socket → SPP v1 version probe → SPP v2 framing and ARQ →
-session crypto (HKDF keys, AES-CTR) → `XiaomiWatch` (connect, auth, commands). The code is
-described in [docs/architecture.md](docs/architecture.md); the protocol in
+Six modules, layered: `spp_wire` (RFCOMM, v1/v2 framing) → `spp_crypto` (HKDF, AES-CTR/CCM) →
+`ota_codec` (0x5A segments, 0A commands) → `mass_transfer` (mass push, watchface push) →
+`xiaomi_client` (CLI, Capture, `XiaomiWatch` connect/auth/ARQ). The code is described in
+[docs/architecture.md](docs/architecture.md); the protocol in
 [docs/protocol.md](docs/protocol.md), [docs/session.md](docs/session.md) and
 [docs/arq.md](docs/arq.md).
 
