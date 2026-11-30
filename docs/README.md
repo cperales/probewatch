@@ -7,7 +7,8 @@ short contract. `make sizes` tracks their cost (~3.8 bytes/token).
 |---|---|---|
 | [overview.md](overview.md) | 3 KB | Project overview, capabilities, script map |
 | [setup.md](setup.md) | 4 KB | Bootstrap, dependencies, environment, troubleshooting |
-| [scripts.md](scripts.md) | 8 KB | Every script: purpose, arguments, usage examples |
+| [scripts.md](scripts.md) | 7 KB | Every script: purpose, arguments, usage examples |
+| [scripts-firmware.md](scripts-firmware.md) | 1 KB | Offline firmware tooling under scripts/ |
 | [device.md](device.md) | 7 KB | The watch: identity, firmware history, Bluetooth identity, SDP services |
 | [architecture.md](architecture.md) | 6 KB | The SPP client: module layout, layers, functions, protobuf bindings |
 | [protocol.md](protocol.md) | 5 KB | Wire format: L1 frame, session start, the channel/opcode table, v1 probe |
@@ -15,7 +16,7 @@ short contract. `make sizes` tracks their cost (~3.8 bytes/token).
 | [arq.md](arq.md) | 3 KB | L1 ACKs, windows and retransmission; app constants and measurements |
 | [commands.md](commands.md) | 4 KB | Command ids from the app: system, settings, watchfaces |
 | [commands-health.md](commands-health.md) | 4 KB | Command ids: notifications, health, alarms, contacts |
-| [commands-internal.md](commands-internal.md) | 7 KB | Command ids: bind, NFC, eSIM, media, apps, mass channel |
+| [commands-internal.md](commands-internal.md) | 8 KB | Command ids: bind, NFC, eSIM, media, apps, mass channel |
 | [commands-tested.md](commands-tested.md) | 8 KB | What each command returned on the watch: reads, writes, live stream |
 | [channels.md](channels.md) | 7 KB | Channels 2 and 5: capture method, trigger matrix, analysis, findings |
 | [apk-analysis.md](apk-analysis.md) | 4 KB | Official app: provenance, where the protocol lives, what it gave |
@@ -32,7 +33,7 @@ short contract. `make sizes` tracks their cost (~3.8 bytes/token).
 | [firmware-symbols-lcpu.md](firmware-symbols-lcpu.md) | 8 KB | LCPU symbol table: load map, caveat, addresses, call sites |
 | [lcpu.md](lcpu.md) | 6 KB | LCPU firmware: SPP/protobuf/mass code, load map, login FSM |
 | [audio.md](audio.md) | 6 KB | HFP audio, SCO quirks, verification, workarounds |
-| [watchface-installers.md](watchface-installers.md) | 7 KB | What each non-firmware install surface verifies: built-in faces, dynamic-app, AIShan, Wear OS, RPK apps |
+| [watchface-installers.md](watchface-installers.md) | 8 KB | What each non-firmware install surface verifies: built-in faces, dynamic-app, AIShan, Wear OS, RPK apps |
 | [firmware-upstreams.md](firmware-upstreams.md) | 2 KB | Firmware build bases, published facts and the reuse boundary |
 
 ## Sources

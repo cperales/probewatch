@@ -39,6 +39,7 @@ nav:
   - Overview: overview.md
   - Setup: setup.md
   - Scripts: scripts.md
+  - Firmware tooling: scripts-firmware.md
   - The watch: device.md
   - Protocol:
       - protocol.md
