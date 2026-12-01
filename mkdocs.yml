@@ -47,6 +47,7 @@ nav:
       - arq.md
       - channels.md
       - mass-channel.md
+      - link-measurement.md
       - commands.md
       - commands-health.md
       - commands-internal.md

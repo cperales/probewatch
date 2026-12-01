@@ -102,6 +102,13 @@ Measured `[hw 2.2.111 2026-11-27]`: across 9 dropped sessions the watch answered
 **not** persisted across SPP sessions on this unit, and the app's `pauseMass`
 (`Command{22,1}`, control 1) is the only explicit resume message (sent on stop/cancel).
 
+## Why Linux stalls where the app completes
+
+Measured on this unit the push caps at ~147 KB/s and the SPP session drops at ~10-15 s, so the
+full 3.45 MB package is never delivered, while the app completes it. That is a **link** question
+(EDR rate, MTU, sniff, the teardown), not a framing one — its home is
+[link-measurement.md](link-measurement.md), with `src/link_info.py` and the `btmon` procedure.
+
 ## The client
 
 The channel-2 chunk framing is channel + opcode + raw bytes, already covered by

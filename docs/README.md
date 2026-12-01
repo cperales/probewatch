@@ -7,7 +7,7 @@ short contract. `make sizes` tracks their cost (~3.8 bytes/token).
 |---|---|---|
 | [overview.md](overview.md) | 3 KB | Project overview, capabilities, script map |
 | [setup.md](setup.md) | 4 KB | Bootstrap, dependencies, environment, troubleshooting |
-| [scripts.md](scripts.md) | 7 KB | Every script: purpose, arguments, usage examples |
+| [scripts.md](scripts.md) | 8 KB | Every script: purpose, arguments, usage examples |
 | [scripts-firmware.md](scripts-firmware.md) | 1 KB | Offline firmware tooling under scripts/ |
 | [device.md](device.md) | 7 KB | The watch: identity, firmware history, Bluetooth identity, SDP services |
 | [architecture.md](architecture.md) | 6 KB | The SPP client: module layout, layers, functions, protobuf bindings |
@@ -22,6 +22,7 @@ short contract. `make sizes` tracks their cost (~3.8 bytes/token).
 | [apk-analysis.md](apk-analysis.md) | 4 KB | Official app: provenance, where the protocol lives, what it gave |
 | [ota.md](ota.md) | 8 KB | Official app's firmware update: version check, download, channel-6 protocol |
 | [mass-channel.md](mass-channel.md) | 7 KB | Channel 2 (`ota_type = 2`): `DataUpload` handshake, chunk framing, watch receiver, read-only open results |
+| [link-measurement.md](link-measurement.md) | 4 KB | Issue #18: why the firmware push stalls on Linux — BR/EDR link levers, `btmon`/snoop procedure, phone comparison |
 | [firmware.md](firmware.md) | 8 KB | The watch package: two images (HCPU/LCPU), unpacking, DFU, load map |
 | [firmware-flashing.md](firmware-flashing.md) | 2 KB | The four flashing routes and the go/no-go for a custom-firmware fork |
 | [sound-alarms.md](sound-alarms.md) | 7 KB | Sound: DAC volume, the 1 kHz tone routine, the alert popup dispatch |

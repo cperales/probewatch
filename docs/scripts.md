@@ -167,6 +167,18 @@ uv run python src/spp_probe.py [MAC] [--channel 2] [--seconds 15]
 
 Requires: Python with `AF_BLUETOOTH` (system interpreter).
 
+### `src/link_info.py`
+
+Read-only BR/EDR link measurement for the stalled push
+([link-measurement.md](link-measurement.md)): adapter MTU, packet types, link policy (sniff), and
+with `--connect` the live link's socket MTU, policy and RSSI.
+
+```bash
+uv run python src/link_info.py [MAC] [--connect] [--seconds N] [--device hci0]
+```
+
+Requires: `AF_BLUETOOTH` (system interpreter); some live reads need `CAP_NET_ADMIN`.
+
 ### `src/a2dp_probe.py`
 
 Read-only AVDTP probe over L2CAP PSM 25. Sends only DISCOVER and GET_CAPABILITIES commands,
