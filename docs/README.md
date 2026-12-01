@@ -35,7 +35,7 @@ short contract. `make sizes` tracks their cost (~3.8 bytes/token).
 | [lcpu.md](lcpu.md) | 6 KB | LCPU firmware: SPP/protobuf/mass code, load map, login FSM |
 | [audio.md](audio.md) | 6 KB | HFP audio, SCO quirks, verification, workarounds |
 | [watchface-installers.md](watchface-installers.md) | 8 KB | What each non-firmware install surface verifies: built-in faces, dynamic-app, AIShan, Wear OS, RPK apps |
-| [dynamic-app.md](dynamic-app.md) | 4 KB | Dynamic apps (QJS/RPK): on-watch storage, type-20 install/launch commands, what's verified, JS-binding status |
+| [dynamic-app.md](dynamic-app.md) | 6 KB | Dynamic apps (QJS/RPK): on-watch storage, type-20 install/launch commands, what's verified, JS-binding status |
 | [firmware-upstreams.md](firmware-upstreams.md) | 2 KB | Firmware build bases, published facts and the reuse boundary |
 
 ## Sources
@@ -62,6 +62,8 @@ a finding too.
 |---|---|
 | `Byterialab` | [xiaomi-smart-watch-research](https://github.com/Byterialab/xiaomi-smart-watch-research) |
 | `SiFli-SDK` | [OpenSiFli/SiFli-SDK](https://github.com/OpenSiFli/SiFli-SDK) |
+| `VelaQuickApp` | [Xiaomi Vela QuickApp docs](https://iot.mi.com/vela/quickapp/en/) |
+| `rw4-poc` | [hyperpostulate/rw4-poc](https://github.com/hyperpostulate/rw4-poc) (Redmi Watch 4 PoC) |
 
 ## Quick links
 

@@ -53,16 +53,51 @@ versionCode, size)`, then `sendRpkFile` → `sendFile(did, 4, 0, …)` — **L1 
   transport checks + the app-declared SHA is demonstrable; absence here is not proof of absence
   (two-image caveat).
 
-## JS bindings / engine — unresolved, with reason `[fw 2.2.111]`
+## The app platform — Xiaomi Vela QuickApp
 
-- The native UI/input/sensor substrate a JS binding would wrap is present: **LVGL/LVSF**
-  (graphics), **touch**, and the **gsensor** (`gsensors_open`, `gsensor_zh_acc`).
-- The **QuickJS engine and the JS binding surface are not in the analyzed images**: no
-  `JS_Eval`/`quickjs`/`duktape` banner, no `.js` / `app.json` / manifest string, and `_res.so`
-  is built at runtime. The engine and bindings are a separately loaded or stripped module
-  (likely per-app `_res.so` resources), so the JS API for graphics/input/sensors cannot be
-  recovered from the firmware alone — it needs an actual RPK sample or the on-watch `_res.so`.
+The dynamic app is a **Xiaomi Vela QuickApp** `[ext VelaQuickApp]`: a JavaScript app (QuickJS —
+"qjs") built with Xiaomi's `aiot-toolkit` and packaged as an `.rpk`. The engine and JS bindings
+are **not in the firmware images** (#20: no `JS_Eval`/`quickjs` banner, no `.js`/manifest string,
+`_res.so` built at runtime), so the API is Xiaomi-documented, not recoverable from the image; the
+native substrate those bindings wrap *is* present — LVGL/LVSF and the `gsensor` `[fw 2.2.111]`.
+`com.sina.weibo.quickapp` in the LCPU corroborates the platform `[fw 2.2.111]`.
+
+### Package and manifest `[ext VelaQuickApp]` `[ext rw4-poc]`
+
+Source tree under `src/`: `manifest.json`, `app.ux`, `pages/<name>/<name>.ux`, `common/` (shared
+CSS/JS/images), optional `i18n/`. `aiot build` emits `dist/<package>.debug.<versionCode>.rpk` (the
+`.rpk` is a zip `[inferred]`). A page is a declarative `.ux` file (`<template>`/`<style>`/
+`<script>`); layout is CSS flex with `px` taken relative to `config.designWidth`, not physical
+pixels. Key `manifest.json` fields:
+
+| Field | Meaning |
+|---|---|
+| `package` | app id (`com.x.y`), distinct from any native package |
+| `name`, `icon`, `versionName` | display name, icon path, label |
+| `versionCode` (int, required) | bump every rebuild; the watch caches by it |
+| `deviceTypeList: ["watch"]` | only `watch` is accepted |
+| `config.designWidth` | CSS reference width — **320** for this 320×385 display ([watchface-installers.md](watchface-installers.md)) |
+| `router.entry` + `router.pages.<n>.component` | entry page → its `.ux` file |
+| `features: [{name: "system.*"}]` | each API must be declared before use |
+
+### Input and sensors on this watch `[ext rw4-poc]` `[ext VelaQuickApp]`
+
+- **Touch** is the usable input: bind `@click` (and `@touchstart`) on a component and guard
+  double-delivery; verified on a Redmi Watch 4.
+- **The accelerometer is not available on this watch.** `@system.sensor` `subscribeAccelerometer`
+  exists but Xiaomi's support table lists it unsupported on Redmi Watch 4/5/6 and Watch S4 (only
+  Band 9/10 and Watch S5 support it), so #21's accelerometer path is a documented dead end here.
+- Sibling caveat (RW4, real hardware) `[ext rw4-poc]`: `<text>`/`<input>` render **no glyphs**
+  (pre-render text as PNGs); `sensor`/`geolocation`/`battery`/`network`/`bluetooth`/`fetch`/
+  `crypto` return error `203` "not supported"; `@system.device`/`storage`/`brightness`/`app` and
+  `vibrator.vibrate()` work. Unconfirmed on the Redmi Watch 5 Active.
+- **Signing:** a debug `.rpk` is unsigned (consistent with the gate finding above); a release cert
+  is checked only for watch↔phone Interconnect, which a standalone app does not use `[ext rw4-poc]`.
 
 ## Next
 
-- #21 builds a minimal RPK app to validate this path end to end.
+- #21 builds a minimal touch-driven grid app (`designWidth` 320; div/image assets, not text) with
+  `aiot-toolkit`, adds an `rpk_push` install path to the client (type 20 + file type 4), and
+  validates on the watch.
+- The Redmi Watch 5 Active is **not** in Xiaomi's tested-device list (RW4/RW6, Band 9/10, Watch
+  S4/S5), so device-type and binding support still need a hardware check.
