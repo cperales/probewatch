@@ -12,10 +12,9 @@ Source: tagged per line — `[apk 9.8.348i]` for the app, `[fw 2.2.111]` for the
 | Surface | Transport | What it verifies | Source |
 |---|---|---|---|
 | Built-in watchface | L1 file transfer type 1 + `4/4` pre-install | **4-byte magic `5A A5 34 12` only.** No signature or HMAC; the mass channel that carries the file adds CRC-32 + MD5 + a declared-size check. | `[ext Byterialab]` + `[fw 2.2.111]` |
-| Dynamic app / QJS | `/dynamic_app/qjs_app/`, `qjs_wf/`, `qjs_aod/`; GUI app framework | **Unknown** — the framework and paths are present; the install/verification path is not traced. | `[fw 2.2.111]` |
+| Dynamic app / QJS (RPK) | `20/1` install + L1 file transfer type 4 (mass); stored at `/dynamic_app/qjs_app/<id>/` | **Transport MD5 + CRC-32 + declared size, plus the app-declared SHA; no further signature gate is reachable** (`20/1` is runtime slot `0x6039a248`). Package, type-20 commands and JS bindings: [dynamic-app.md](dynamic-app.md). | `[fw 2.2.111]` `[gb]` |
 | AIShan face | L1 file transfer type 3 + `4/11` edit request | **No signature/hash in the reachable path.** `4/11` drives the layout-edit UI (`watchface_alter_page_handle` `0x122a78a0`); the file goes over the mass channel (MD5 + CRC-32 only). | `[fw 2.2.111]` |
 | Wear OS face | `15/3` with `FaceData.toMarket()` | **Unresolved command handler** — `15/3` is `pb_dispatch` slot 15 (`0x6039a234`), a runtime-populated table absent from both images. No Wear-OS verifier string exists. | `[fw 2.2.111]` |
-| Third-party RPK | `20/1` prepare + L1 file transfer type 4 | **Unresolved command handler** — slot 20 (`0x6039a248`), same runtime table; the RPK file path shares the mass channel (MD5 + CRC-32 only). | `[fw 2.2.111]` |
 | Watchface file format | `.bin`, magic `5A A5 34 12`, resource table at `0x1C0` | The watch reads the table/image headers; no bounds check (OOB/DoS reported). | `[ext Byterialab]` |
 
 ## Built-in watchface
@@ -68,11 +67,12 @@ with `DataUploadRequest.type = 16` — `4/4` pre-install, `22/0` `{type:16, md5,
 [mass-channel.md](mass-channel.md); the stock `Light burst` and a generated `Pip-Boy` both
 installed `[hw 2.2.111 2026-11-29]`.
 
-## Dynamic app / QJS `[fw 2.2.111]`
+## Dynamic app / QJS (RPK)
 
-`/dynamic_app/qjs_app|qjs_wf|qjs_aod/`, `jsApplication`/`luaApplication`, `gui_app_fwk`, a
-`user_app_list` (`id\tname\ticon\tentry`), and `app_fat_manager_*` are present; the JS API and
-package layout are not yet characterised (#20).
+The QJS dynamic-app and "Third-party RPK" surfaces are the **same platform** — a JS app shipped
+as a QuickApp RPK, stored at `/dynamic_app/qjs_app/<id>/`, installed with `Command{type=20}` +
+file type 4. Package, commands, gate and JS-binding status: [dynamic-app.md](dynamic-app.md)
+(#20).
 
 ## AIShan / Wear OS / RPK `[apk 9.8.348i]`
 
@@ -123,7 +123,8 @@ carries only the DFU installer (`dfu_image_install_flash_lite`).
 
 1. Resolve the `4/11`, `15/3` and `20/1` handler slots from a live boot: the `pb_dispatch`
    table at `0x6039a1f8` is runtime-populated (see "Watch-side handlers" above) (#19).
-2. Characterize the QJS app manifest/API and the dynamic-app install path (#20).
+2. Build a minimal RPK to validate the dynamic-app path end to end (#21); the install path and
+   package are characterized in [dynamic-app.md](dynamic-app.md) (#20).
 3. Build a third-party dynamic app (#21).
 4. Decode the slot/widget section so a generated face can use live time/date instead of
    static pixels.

@@ -69,6 +69,7 @@ nav:
       - firmware-symbols-drivers.md
       - firmware-symbols-lcpu.md
       - watchface-installers.md
+      - dynamic-app.md
   - Audio: audio.md
 
 markdown_extensions:
