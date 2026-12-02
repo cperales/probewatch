@@ -1,0 +1,7 @@
+<script>
+// Minimal app shell. All UI lives in pages/index.
+export default {
+  onCreate() {},
+  onDestroy() {}
+}
+</script>

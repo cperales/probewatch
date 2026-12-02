@@ -1,0 +1,68 @@
+<template>
+  <!-- Single root node. No <text>: on this watch class text paints no glyphs
+       (see docs/dynamic-app.md), so the whole UI is colored <div> cells. -->
+  <div class="page">
+    <div class="grid">
+      <div class="cell {{ $item.on ? 'on' : 'off' }}"
+           for="{{ cells }}"
+           onclick="toggle($idx)"
+           ontouchstart="toggle($idx)"></div>
+    </div>
+  </div>
+</template>
+
+<style>
+.page {
+  flex: 1;
+  width: 320px;
+  height: 385px;
+  justify-content: center;
+  align-items: center;
+  background-color: #000000;
+}
+.grid {
+  width: 300px;
+  height: 300px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-content: space-between;
+}
+.cell {
+  width: 96px;
+  height: 96px;
+  border-radius: 14px;
+}
+.off { background-color: #1e1e1e; }
+.on  { background-color: #33ddaa; }
+</style>
+
+<script>
+import vibrator from '@system.vibrator'
+
+export default {
+  private: {
+    cells: [],
+    lastTap: 0
+  },
+  onInit() {
+    const grid = []
+    for (let i = 0; i < 9; i++) {
+      grid.push({ on: false })
+    }
+    this.cells = grid
+  },
+  toggle(idx) {
+    // The runtime may deliver both click and touchstart for one tap; swallow the
+    // second within 350 ms (same guard the RW4 PoC uses).
+    const now = Date.now()
+    if (now - this.lastTap < 350) {
+      return
+    }
+    this.lastTap = now
+    this.cells[idx].on = !this.cells[idx].on
+    this.cells = this.cells.slice()
+    vibrator.vibrate({ mode: 'short' })
+  }
+}
+</script>

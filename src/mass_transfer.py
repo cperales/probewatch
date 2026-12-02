@@ -28,8 +28,11 @@ from xiaomi_protos import xiaomi_pb2
 if TYPE_CHECKING:  # the client imports this module for its CLI, so avoid a runtime cycle
     from xiaomi_client import XiaomiWatch
 
-MASS_UPLOAD_FIRMWARE = 32  # DataUploadRequest.type for a firmware image
-MASS_UPLOAD_WATCHFACE = 16  # DataUploadRequest.type for a watchface .bin
+# DataUploadRequest.type and the mass-round header's second byte are the same number:
+# fileType * 16 (watchface fileType 1 -> 0x10, firmware 2 -> 0x20, RPK app 4 -> 0x40).
+MASS_UPLOAD_FIRMWARE = 32  # firmware image (fileType 2)
+MASS_UPLOAD_WATCHFACE = 16  # watchface .bin (fileType 1)
+MASS_UPLOAD_RPK = 64  # Vela QuickApp .rpk (fileType 4); Gadgetbridge XiaomiDataUploadService
 MASS_DEFAULT_CHUNK = 4096  # DataUploadAck.chunkSize measured on this watch
 
 
@@ -59,14 +62,17 @@ def mass_upload_command(
     return cmd
 
 
-def watchface_round_header(md5sum: bytes, remaining: int) -> bytes:
-    """22-byte mass-round header: ``[0x00][dataType=0x10][md5][remaining u32 LE]``.
+def watchface_round_header(
+    md5sum: bytes, remaining: int, upload_type: int = MASS_UPLOAD_WATCHFACE
+) -> bytes:
+    """22-byte mass-round header: ``[0x00][dataType][md5][remaining u32 LE]``.
 
     Decompiled from ``MassDataDispatcher.b.d()`` in the app: the leading byte is 0,
-    the second is ``type*16 + detailType`` (1*16+0 = 0x10 for a watchface), then the
-    file MD5 and the number of bytes still to send.
+    the second is ``type*16 + detailType`` (1*16+0 = 0x10 for a watchface, 4*16+0 = 0x40
+    for an RPK app), then the file MD5 and the number of bytes still to send. The second
+    byte equals the ``DataUploadRequest.type`` for the same file kind.
     """
-    return bytes([0x00, MASS_UPLOAD_WATCHFACE]) + md5sum + struct.pack("<I", remaining)
+    return bytes([0x00, upload_type]) + md5sum + struct.pack("<I", remaining)
 
 
 def varint(value: int) -> bytes:
@@ -243,36 +249,68 @@ def watchface_push(
     else:
         print(f"[wf] 4/4 reply: {text_format.MessageToString(pre, as_one_line=True)}")
 
+    ack, ok = _mass_round_push(
+        watch, data, MASS_UPLOAD_WATCHFACE, chunk_size, max_reconnects, reconnect_delay, "wf"
+    )
+    if ok:
+        fin = watch.wait_for(4, 5, timeout=15)
+        if fin is None:
+            print("[wf] no 4/5 install-finish packet")
+        else:
+            print(f"[wf] 4/5 reply: {text_format.MessageToString(fin, as_one_line=True)}")
+    return ack
+
+
+def _mass_round_push(
+    watch: XiaomiWatch,
+    data: bytes,
+    upload_type: int,
+    chunk_size: int | None,
+    max_reconnects: int,
+    reconnect_delay: float,
+    label: str,
+) -> tuple[xiaomi_pb2.Command | None, bool]:
+    """Stream *data* as one mass round and return ``(last_ack, completed)``.
+
+    The round is ``watchface_round_header(... upload_type) || file || CRC-32`` cut into
+    ``chunkSize - 4`` byte segments, each prefixed with ``u16 total`` + ``u16 index`` (LE,
+    index from 1). Each session arms the ``22/0`` receiver, resumes from
+    ``DataUploadAck.resumePosition``, and reconnects on a dropped SPP session. The watchface
+    and RPK paths share this; only the pre/post handshake differs.
+    """
+    md5 = hashlib.md5(data).digest()
     sent = 0
     reconnects = 0
     ack = None
     while True:
-        watch.send_command(mass_upload_command(md5, len(data), MASS_UPLOAD_WATCHFACE))
+        watch.send_command(mass_upload_command(md5, len(data), upload_type))
         ack = watch.wait_for(22, 0)
         segment = chunk_size or MASS_DEFAULT_CHUNK
         resume = 0
         if ack is not None and ack.dataUpload.HasField("dataUploadAck"):
             a = ack.dataUpload.dataUploadAck
-            print(f"[wf] ack errno {a.errno} chunkSize {a.chunkSize} resume {a.resumePosition}")
+            print(
+                f"[{label}] ack errno {a.errno} chunkSize {a.chunkSize} resume {a.resumePosition}"
+            )
             if a.errno != 0:
-                print(f"[wf] receiver not ready (errno {a.errno}), aborting")
-                return ack
+                print(f"[{label}] receiver not ready (errno {a.errno}), aborting")
+                return ack, False
             if chunk_size is None and a.chunkSize:
                 segment = a.chunkSize
             resume = a.resumePosition
         elif ack is None:
-            print("[wf] no DataUploadAck; pushing with the default chunk size")
+            print(f"[{label}] no DataUploadAck; pushing with the default chunk size")
         if resume != sent:
-            print(f"[wf] resuming at {resume} B (local offset {sent})")
+            print(f"[{label}] resuming at {resume} B (local offset {sent})")
             sent = resume
 
         remaining = data[sent:]
-        header = watchface_round_header(md5, len(remaining))
+        header = watchface_round_header(md5, len(remaining), upload_type)
         crc = zlib.crc32(header + remaining) & 0xFFFFFFFF
         round_data = header + remaining + struct.pack("<I", crc)
         seg_data = max(1, segment - 4)
         total = (len(round_data) + seg_data - 1) // seg_data
-        print(f"[wf] round {len(round_data)} B -> {total} segments of {seg_data} B")
+        print(f"[{label}] round {len(round_data)} B -> {total} segments of {seg_data} B")
 
         index = 0
         with watch.use_channel(CH_DATA):
@@ -284,28 +322,82 @@ def watchface_push(
                         + round_data[start : start + seg_data]
                     )
                     if watch.send_raw(OP_WRITE, piece, timeout=40.0) is None:
-                        print(f"[wf] window stalled at segment {index + 1}/{total}; reconnecting")
+                        print(
+                            f"[{label}] window stalled at segment {index + 1}/{total}; reconnecting"
+                        )
                         break
                     index += 1
                     if index % 32 == 0:
-                        print(f"[wf] segment {index}/{total}")
+                        print(f"[{label}] segment {index}/{total}")
             except (OSError, ConnectionError) as e:
-                print(f"[wf] session dropped at segment {index + 1}/{total}: {e}")
+                print(f"[{label}] session dropped at segment {index + 1}/{total}: {e}")
 
         if index >= total:
-            sent = len(data)
-            print(f"[wf] pushed {sent}/{len(data)} B")
-            fin = watch.wait_for(4, 5, timeout=15)
-            if fin is None:
-                print("[wf] no 4/5 install-finish packet")
-            else:
-                print(f"[wf] 4/5 reply: {text_format.MessageToString(fin, as_one_line=True)}")
-            return ack
+            print(f"[{label}] pushed {len(data)}/{len(data)} B")
+            return ack, True
 
         reconnects += 1
         if reconnects > max_reconnects:
-            print(f"[wf] giving up after {max_reconnects} reconnects")
-            return ack
-        print(f"[wf] reconnecting ({reconnects}/{max_reconnects}) ...")
+            print(f"[{label}] giving up after {max_reconnects} reconnects")
+            return ack, False
+        print(f"[{label}] reconnecting ({reconnects}/{max_reconnects}) ...")
         time.sleep(reconnect_delay)
         reconnect(watch)
+
+
+def rpk_install_command(app_id: str, version_code: int, size: int) -> xiaomi_pb2.Command:
+    """Build the ``Command{20,1}`` RPK install request (``Rpk.rpkInfo{id, versionCode, size}``).
+
+    Mirrors ``XiaomiRpkService.installRpk`` (Gadgetbridge): the band replies ``20/1`` with
+    ``RpkInstallStart.cmd`` (0 = accepted) before the file upload. ``unknown2`` is the
+    manifest ``versionCode``; no SHA is sent on install.
+    """
+    cmd = xiaomi_pb2.Command(type=20, subtype=1)
+    cmd.rpk.rpkInfo.id = app_id
+    cmd.rpk.rpkInfo.unknown2 = version_code
+    cmd.rpk.rpkInfo.size = size
+    return cmd
+
+
+def rpk_push(
+    watch: XiaomiWatch,
+    data: bytes,
+    app_id: str,
+    version_code: int = 1,
+    chunk_size: int | None = None,
+    max_reconnects: int = 8,
+    reconnect_delay: float = 1.0,
+) -> xiaomi_pb2.Command | None:
+    """Install a Vela QuickApp ``.rpk`` over the mass channel (file type 4 -> ``0x40``).
+
+    Sequence (``XiaomiRpkService``, Gadgetbridge #5864): send ``20/1`` with
+    ``rpkInfo{id, versionCode, size}``; the band answers ``20/1`` with
+    ``RpkInstallStart.cmd`` (0 = accepted). Then stream the file with the same mass-round
+    framing as a watchface but ``upload_type = 0x40``. The band sends ``20/2`` when the
+    install completes; the app then appears in the launcher (launch it on the watch).
+    See docs/dynamic-app.md.
+    """
+    md5 = hashlib.md5(data).digest()
+    print(f"[rpk] {len(data)} B, id {app_id}, versionCode {version_code}, md5 {md5.hex()}")
+
+    watch.send_command(rpk_install_command(app_id, version_code, len(data)))
+    start = watch.wait_for(20, 1, timeout=15)
+    if start is not None and start.rpk.HasField("rpkInstallStart"):
+        code = start.rpk.rpkInstallStart.cmd
+        print(f"[rpk] 20/1 install-start cmd {code} ({'accepted' if code == 0 else 'rejected'})")
+        if code != 0:
+            print("[rpk] install rejected by the watch, aborting")
+            return start
+    else:
+        print("[rpk] no 20/1 reply; continuing with the upload")
+
+    ack, ok = _mass_round_push(
+        watch, data, MASS_UPLOAD_RPK, chunk_size, max_reconnects, reconnect_delay, "rpk"
+    )
+    if ok:
+        done = watch.wait_for(20, 2, timeout=15)
+        if done is None:
+            print("[rpk] no 20/2 install-complete notification")
+        else:
+            print(f"[rpk] 20/2 reply: {text_format.MessageToString(done, as_one_line=True)}")
+    return ack

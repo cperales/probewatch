@@ -13,12 +13,15 @@ import pytest
 
 from mass_transfer import (
     MASS_UPLOAD_FIRMWARE,
+    MASS_UPLOAD_RPK,
     MASS_UPLOAD_WATCHFACE,
     mass_chunks,
     mass_pause,
     mass_prepare_command,
     mass_push,
     mass_upload_command,
+    rpk_install_command,
+    rpk_push,
     watchface_preinstall_bytes,
     watchface_push,
     watchface_round_header,
@@ -1028,6 +1031,63 @@ class TestMassPush:
         assert struct.unpack_from("<I", chunks[0], 22)[0] == 9000
         assert chunks[0][26:] == data[: 4092 - 22]
         assert w.l2_channel == 1
+
+    def test_rpk_install_command_carries_id_version_size(self):
+        """20/1 install request carries rpkInfo{id, versionCode, size}; no sha."""
+        cmd = rpk_install_command("com.x.y", 7, 12345)
+        assert cmd.type == 20 and cmd.subtype == 1
+        assert cmd.rpk.rpkInfo.id == "com.x.y"
+        assert cmd.rpk.rpkInfo.unknown2 == 7  # versionCode
+        assert cmd.rpk.rpkInfo.size == 12345
+        assert MASS_UPLOAD_RPK == 64
+
+    @staticmethod
+    def _fake_wait_for_rpk(chunk_size=4096, install_cmd=0):
+        def wait(ctype, subtype, timeout=10):
+            if ctype == 22:
+                r = xiaomi_pb2.Command(type=22, subtype=0)
+                r.dataUpload.dataUploadAck.errno = 0
+                r.dataUpload.dataUploadAck.chunkSize = chunk_size
+                return r
+            if ctype == 20 and subtype == 1:
+                r = xiaomi_pb2.Command(type=20, subtype=1)
+                r.rpk.rpkInstallStart.cmd = install_cmd
+                return r
+            if ctype == 20 and subtype == 2:
+                return xiaomi_pb2.Command(type=20, subtype=2)
+            return None
+
+        return wait
+
+    def test_rpk_push_install_then_type64_round(self, monkeypatch):
+        """20/1 install (channel 1) first, then the file as a mass round with header 00 40."""
+        w, sent = self._make_watch()
+        monkeypatch.setattr(w, "wait_for", self._fake_wait_for_rpk())
+        data = bytes([0xCD]) * 9000
+        md5 = hashlib.md5(data).digest()
+        rpk_push(w, data, "com.probewatch.griddemo", 1)
+        parsed = [parse_v2(f) for f in sent]
+        # the first two channel-1 frames are the 20/1 install request and the 22/0 arm
+        assert [p[2][0] & 0x0F for p in parsed[:2]] == [CH_PROTOBUF, CH_PROTOBUF]
+        assert [p[2][1] for p in parsed[:2]] == [OP_WRITE_ENC, OP_WRITE_ENC]
+        chunks = [p[2][2:] for p in parsed if (p[2][0] & 0x0F) == CH_DATA]
+        total = (9000 + 22 + 4 + 4091) // 4092
+        assert len(chunks) == total
+        assert chunks[0][:4] == struct.pack("<HH", total, 1)
+        assert chunks[0][4:6] == b"\x00\x40"  # fileType 4 -> 0x40 (RPK)
+        assert chunks[0][6:22] == md5
+        assert struct.unpack_from("<I", chunks[0], 22)[0] == 9000
+        assert w.l2_channel == 1
+
+    def test_rpk_push_aborts_when_install_rejected(self, monkeypatch):
+        """A non-zero RpkInstallStart.cmd aborts before any file upload."""
+        w, sent = self._make_watch()
+        monkeypatch.setattr(w, "wait_for", self._fake_wait_for_rpk(install_cmd=2))
+        rpk_push(w, b"\x00" * 100, "com.x.y", 1)
+        parsed = [parse_v2(f) for f in sent]
+        # only the 20/1 install command went out; no 22/0 arm, no data chunks
+        assert len(parsed) == 1
+        assert parsed[0][2][0] & 0x0F == CH_PROTOBUF
 
     def test_aborts_on_ack_errno(self, monkeypatch):
         w, sent = self._make_watch()

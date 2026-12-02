@@ -26,6 +26,7 @@ Console usage:
   uv run python src/xiaomi_client.py --ota-require               # read-only OTA handshake
   uv run python src/xiaomi_client.py --mass-push FW.bin         # ota_type=2 mass-channel push
   uv run python src/xiaomi_client.py --watchface-push FACE.bin  # install a watchface .bin
+  uv run python src/xiaomi_client.py --rpk-install APP.rpk       # install a Vela QuickApp .rpk
   uv run python src/xiaomi_client.py --listen 30                 # connect, dump unsolicited
   uv run python src/xiaomi_client.py --capture                   # record every frame, NDJSON
 
@@ -45,12 +46,13 @@ import os
 import struct
 import sys
 import time
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 
 from google.protobuf import text_format
 
-from mass_transfer import mass_push, watchface_push
+from mass_transfer import mass_push, rpk_push, watchface_push
 from ota_codec import (
     OTA_CMD_DATA,
     OTA_CMD_ERROR,
@@ -716,6 +718,27 @@ def _run_watchface_push(watch: XiaomiWatch, path: str, face_id: str) -> None:
     watchface_push(watch, wf_data, face_id=face_id)
 
 
+def _run_rpk_install(watch: XiaomiWatch, path: str) -> None:
+    """Install a Vela QuickApp .rpk: read id/versionCode from its manifest.json, then push."""
+    print(f"Installing {path} as an RPK app ...")
+    with open(path, "rb") as fh:
+        rpk_data = fh.read()
+    app_id = ""
+    version_code = 1
+    try:
+        with zipfile.ZipFile(path) as z:
+            manifest = json.loads(z.read("manifest.json"))
+        app_id = manifest.get("package", "")
+        version_code = int(manifest.get("versionCode", 1))
+        print(f"[rpk] manifest: package {app_id!r}, versionCode {version_code}")
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as e:
+        print(f"[rpk] could not read manifest.json from the .rpk: {e}")
+    if not app_id:
+        print("[rpk] no package id in the manifest; aborting")
+        return
+    rpk_push(watch, rpk_data, app_id, version_code)
+
+
 def _run_listen(watch: XiaomiWatch, seconds: float, keepalive: float) -> None:
     """Connect and listen for unsolicited frames."""
     print(f"Listening for {seconds} seconds ...")
@@ -770,6 +793,13 @@ def main():
         default="",
         metavar="ID",
         help="Watchface ID (default: read from the .bin file)",
+    )
+    p.add_argument(
+        "--rpk-install",
+        type=str,
+        default=None,
+        metavar="FILE",
+        help="Install a Vela QuickApp .rpk (20/1 install + file type 4 on the mass channel)",
     )
     p.add_argument(
         "--fw-version",
@@ -851,6 +881,8 @@ def main():
             _run_mass_push(w, a.mass_push)
         if a.watchface_push:
             _run_watchface_push(w, a.watchface_push, a.watchface_id)
+        if a.rpk_install:
+            _run_rpk_install(w, a.rpk_install)
         if a.listen:
             _run_listen(w, a.listen, a.keepalive)
 

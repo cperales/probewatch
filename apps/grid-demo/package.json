@@ -1,0 +1,14 @@
+{
+  "name": "grid-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Minimal Vela QuickApp (.rpk) for the Redmi Watch 5 Active: a tappable grid (issue #21)",
+  "scripts": {
+    "build": "aiot build",
+    "release": "aiot release",
+    "start": "aiot server"
+  },
+  "devDependencies": {
+    "aiot-toolkit": "2.0.5"
+  }
+}
