@@ -41,6 +41,23 @@ side: `AppInstallManager.InstallTask.prepareInstall` → `prepareInstallApp(pack
 versionCode, size)`, then `sendRpkFile` → `sendFile(did, 4, 0, …)` — **L1 file transfer type
 4**, carried on the mass channel. `unInstall(packageName, fingerprint)` sends the fingerprint.
 
+## Install over the band protocol — measured `[hw 2.2.111 2026-12-03]`
+
+Driving the type-20 service from the Linux client (`src/xiaomi_client.py --rpk-install`,
+`mass_transfer.rpk_push`) with a minimal in-house app (`apps/grid-demo`, 11.8 KB):
+
+- **Transport works.** The RPK bytes stream over the mass channel as upload type `0x40`
+  (`= fileType 4 × 16`) and complete — `DataUploadAck{errno: 0}`, full size accepted, CRC/MD5 OK.
+- **The install is refused.** `20/1` prepare (`rpkInfo{id, size, unknown2}`) answers
+  `20/1 status: 1` with **no `rpkInstallStart`** — identical for `unknown2` = `0` and =
+  `versionCode`. `20/0` "installed apps" also answers `status: 1` and lists nothing; `20/4`
+  launch-by-id is silent. **No app appears in the launcher** (confirmed on the watch).
+- **Read:** the band (Mi Band 9, `[gb]` PR #5864) type-20 RPK service is *present and answering*
+  on this watch but returns a uniform error (`status`: 0 = success) regardless of payload — so an
+  install over the band protocol does not register an app here. The Redmi Watch 5 Active is not a
+  tested device; its working install path is Mi Fitness's own (app-store / Interconnect), not yet
+  captured.
+
 ## What the watch verifies `[fw 2.2.111]`
 
 - **Transport:** the mass layer checks **CRC-32 + MD5 + the declared size** on any file,
@@ -96,8 +113,9 @@ pixels. Key `manifest.json` fields:
 
 ## Next
 
-- #21 builds a minimal touch-driven grid app (`designWidth` 320; div/image assets, not text) with
-  `aiot-toolkit`, adds an `rpk_push` install path to the client (type 20 + file type 4), and
-  validates on the watch.
-- The Redmi Watch 5 Active is **not** in Xiaomi's tested-device list (RW4/RW6, Band 9/10, Watch
-  S4/S5), so device-type and binding support still need a hardware check.
+- #21 built the app (`apps/grid-demo`: touch grid, `designWidth` 320, div/image assets, not text)
+  and the client's `rpk_push` path (type 20 + mass upload type `0x40`); the hardware outcome is
+  the measured section above — the band install service errors (`status: 1`) on this watch.
+- Recovering the watch's real install path means capturing a Mi Fitness app install (phone + a
+  BT capture); the band protocol alone does not register an app on this firmware. The Redmi
+  Watch 5 Active is **not** in Xiaomi's tested-device list (RW4/RW6, Band 9/10, Watch S4/S5).
