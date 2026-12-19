@@ -59,6 +59,19 @@ the app's session **lasts past ~20 s** (the watch does not cut it) or whether it
 a **non-zero `resumePosition`**. One of those must be true for the app to complete; which one
 tells us whether this is reachable from Linux at all.
 
+First phone capture `[hw 2.2.111 2026-12-19]` (Mi Fitness 3.60.0i, full snoop log, read at the
+HCI/ACL layer only — the SPP payload is still encrypted; decoder: #24):
+
+- A **watchface install** (~223 KB) went out in **1.8 s** (ACL frames up to 1004 B, ~120 KB/s
+  average) on one link: far inside the ~20 s window, so it **does not settle** the question.
+- **The phone is not faster than Linux** (~120 vs ~147 KB/s average): throughput is not the
+  app's advantage.
+- The phone's link also dropped once, before the install: `Connection Timeout (0x08)` ~20 s
+  after the last SPP traffic, then a reconnect ~9 s later. Whether the watch ended the session
+  first is not visible without decrypting.
+
+Still needed: a **firmware-size push from Mi Fitness** under the snoop log, decrypted (#24).
+
 ## Conclusion
 
 Linux side `[hw 2.2.111 2026-12-01]`: not a radio/MTU/sniff problem — the watch stops at ~20 s

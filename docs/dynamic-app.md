@@ -55,10 +55,11 @@ Driving the type-20 service from the Linux client (`src/xiaomi_client.py --rpk-i
   launch-by-id is silent. **No app appears in the launcher** (confirmed on the watch).
 - **Read:** the type-20 RPK service (a Mi Band 9 feature, `[gb]` PR #5864) answers on this watch
   but returns `status: 1` (`0` = success) uniformly regardless of payload — so an install over
-  the band protocol does not register an app here; its working install path is Mi Fitness's own
-  (app-store / Interconnect), not yet captured.
+  the band protocol does not register an app here.
+- **No official install either** `[hw 2.2.111 2026-12-19]`: Mi Fitness 3.60.0i offers no app
+  install for this watch; its *Apps* page only configures built-in apps.
 - **Not a malformed request:** `rpk_install_command` matches Gadgetbridge's `installRpk`, so
-  `status: 1` is a watch-side refusal; the client now aborts on a top-level `status != 0`.
+  `status: 1` is a watch-side refusal; the client aborts on it.
 
 ## What the watch verifies `[fw 2.2.111]`
 
@@ -115,10 +116,9 @@ pixels. Key `manifest.json` fields:
 
 ## Next
 
-- #21 built the app (`apps/grid-demo`) and the client's `rpk_push` path (type 20 + mass upload
-  type `0x40`); the band install service errors (`status: 1`) on this watch.
+- #21 built `apps/grid-demo` and the client's `rpk_push` (type 20 + mass upload `0x40`).
 - **No alternate BLE path.** App management (`app_run`, `list_app`, `app_fat_run_now`,
   `kvdb_debug`) is RT-Thread shell commands (UART console), not SPP — no app can run over SPP.
-- The real install path is Mi Fitness's own (app-store / Interconnect); recovering it needs a
-  Mi Fitness app install captured over BT. The Redmi Watch 5 Active is not in Xiaomi's
-  tested-device list (RW4/RW6, Band 9/10, Watch S4/S5).
+- **No install path is known on 2.2.111**: the band service refuses and Mi Fitness offers none
+  (above), so there is no install to capture. Why `20/1` refuses is the `0x6039a248` slot (#19).
+  This watch is not in Xiaomi's tested-device list (RW4/RW6, Band 9/10, S4/S5).
