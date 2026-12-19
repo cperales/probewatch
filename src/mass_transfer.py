@@ -359,6 +359,15 @@ def rpk_install_command(app_id: str, version_code: int, size: int) -> xiaomi_pb2
     return cmd
 
 
+def rpk_list_command() -> xiaomi_pb2.Command:
+    """Build the ``Command{20,0}`` "list installed RPK apps" request (no rpk payload).
+
+    Mirrors ``XiaomiRpkService.requestRpkList`` (Gadgetbridge): the band answers ``20/0`` with
+    ``RpkList{rpkInfo[...]}``, or ``status: 1`` on a device whose type-20 service is absent.
+    """
+    return xiaomi_pb2.Command(type=20, subtype=0)
+
+
 def rpk_push(
     watch: XiaomiWatch,
     data: bytes,
@@ -372,9 +381,10 @@ def rpk_push(
 
     Sequence (``XiaomiRpkService``, Gadgetbridge #5864): send ``20/1`` with
     ``rpkInfo{id, versionCode, size}``; the band answers ``20/1`` with
-    ``RpkInstallStart.cmd`` (0 = accepted). Then stream the file with the same mass-round
-    framing as a watchface but ``upload_type = 0x40``. The band sends ``20/2`` when the
-    install completes; the app then appears in the launcher (launch it on the watch).
+    ``RpkInstallStart.cmd`` (0 = accepted) — or, on this watch, a top-level ``status`` != 0
+    with no ``RpkInstallStart``, which aborts the install here. Then stream the file with the
+    same mass-round framing as a watchface but ``upload_type = 0x40``. The band sends ``20/2``
+    when the install completes; the app then appears in the launcher (launch it on the watch).
     See docs/dynamic-app.md.
     """
     md5 = hashlib.md5(data).digest()
@@ -382,14 +392,21 @@ def rpk_push(
 
     watch.send_command(rpk_install_command(app_id, version_code, len(data)))
     start = watch.wait_for(20, 1, timeout=15)
-    if start is not None and start.rpk.HasField("rpkInstallStart"):
+    if start is None:
+        print("[rpk] no 20/1 reply; continuing with the upload")
+    elif start.status != 0:
+        # This watch refuses with a top-level Command.status (field 100) and no RpkInstallStart;
+        # Gadgetbridge's Mi Band 9 path only ever sees rpkInstallStart.cmd.
+        print(f"[rpk] 20/1 install refused (status {start.status}), aborting")
+        return start
+    elif start.rpk.HasField("rpkInstallStart"):
         code = start.rpk.rpkInstallStart.cmd
         print(f"[rpk] 20/1 install-start cmd {code} ({'accepted' if code == 0 else 'rejected'})")
         if code != 0:
             print("[rpk] install rejected by the watch, aborting")
             return start
     else:
-        print("[rpk] no 20/1 reply; continuing with the upload")
+        print("[rpk] 20/1 replied with no status and no install-start; continuing with the upload")
 
     ack, ok = _mass_round_push(
         watch, data, MASS_UPLOAD_RPK, chunk_size, max_reconnects, reconnect_delay, "rpk"

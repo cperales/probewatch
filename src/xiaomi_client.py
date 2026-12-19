@@ -52,7 +52,7 @@ from pathlib import Path
 
 from google.protobuf import text_format
 
-from mass_transfer import mass_push, rpk_push, watchface_push
+from mass_transfer import mass_push, rpk_list_command, rpk_push, watchface_push
 from ota_codec import (
     OTA_CMD_DATA,
     OTA_CMD_ERROR,
@@ -739,6 +739,17 @@ def _run_rpk_install(watch: XiaomiWatch, path: str) -> None:
     rpk_push(watch, rpk_data, app_id, version_code)
 
 
+def _run_rpk_list(watch: XiaomiWatch) -> None:
+    """Send 20/0 and print what the type-20 service answers (the installed-app list or status)."""
+    print("Requesting the installed RPK app list (20/0) ...")
+    watch.send_command(rpk_list_command())
+    reply = watch.wait_for(20, 0, timeout=10)
+    if reply is None:
+        print("[rpk] no 20/0 reply")
+        return
+    print(f"[rpk] 20/0 reply: {text_format.MessageToString(reply, as_one_line=True)}")
+
+
 def _run_listen(watch: XiaomiWatch, seconds: float, keepalive: float) -> None:
     """Connect and listen for unsolicited frames."""
     print(f"Listening for {seconds} seconds ...")
@@ -800,6 +811,11 @@ def main():
         default=None,
         metavar="FILE",
         help="Install a Vela QuickApp .rpk (20/1 install + file type 4 on the mass channel)",
+    )
+    p.add_argument(
+        "--rpk-list",
+        action="store_true",
+        help="Send 20/0 and print the installed RPK app list (or the type-20 service status)",
     )
     p.add_argument(
         "--fw-version",
@@ -883,6 +899,8 @@ def main():
             _run_watchface_push(w, a.watchface_push, a.watchface_id)
         if a.rpk_install:
             _run_rpk_install(w, a.rpk_install)
+        if a.rpk_list:
+            _run_rpk_list(w)
         if a.listen:
             _run_listen(w, a.listen, a.keepalive)
 

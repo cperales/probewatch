@@ -15,8 +15,9 @@ Mi Fitness.
 - Apps live under `/dynamic_app/qjs_app/<id>/` (siblings `qjs_wf/` for JS watchfaces, `qjs_aod/`
   for always-on-display). Each app is a **directory**, not a single file
   (`app_fat_manager_remove_js_file: del_dir:%s` removes one).
-- The launcher registry is `user_app_list`, a TSV with columns `id\tname\ticon\tentry` — id,
-  display name, icon path, entry point. The id length is bounded by `GUI_APP_ID_MAX_LEN`.
+- The launcher registry is `user_app_list`, a **FlashDB KV** key whose value is the TSV
+  `id\tname\ticon\tentry` (id, display name, icon path, entry); id length bounded by
+  `GUI_APP_ID_MAX_LEN`.
 - App kinds are `jsApplication` and `luaApplication`; a dynamic app is a `gui_app` in the
   framework ([firmware-symbols-lcpu.md](firmware-symbols-lcpu.md)), launched by id and driven
   by `GUI_APP_MSG_RUN_APP` on `gui_app_mbx`.
@@ -52,11 +53,12 @@ Driving the type-20 service from the Linux client (`src/xiaomi_client.py --rpk-i
   `20/1 status: 1` with **no `rpkInstallStart`** — identical for `unknown2` = `0` and =
   `versionCode`. `20/0` "installed apps" also answers `status: 1` and lists nothing; `20/4`
   launch-by-id is silent. **No app appears in the launcher** (confirmed on the watch).
-- **Read:** the band (Mi Band 9, `[gb]` PR #5864) type-20 RPK service is *present and answering*
-  on this watch but returns a uniform error (`status`: 0 = success) regardless of payload — so an
-  install over the band protocol does not register an app here. The Redmi Watch 5 Active is not a
-  tested device; its working install path is Mi Fitness's own (app-store / Interconnect), not yet
-  captured.
+- **Read:** the type-20 RPK service (a Mi Band 9 feature, `[gb]` PR #5864) answers on this watch
+  but returns `status: 1` (`0` = success) uniformly regardless of payload — so an install over
+  the band protocol does not register an app here; its working install path is Mi Fitness's own
+  (app-store / Interconnect), not yet captured.
+- **Not a malformed request:** `rpk_install_command` matches Gadgetbridge's `installRpk`, so
+  `status: 1` is a watch-side refusal; the client now aborts on a top-level `status != 0`.
 
 ## What the watch verifies `[fw 2.2.111]`
 
@@ -113,9 +115,10 @@ pixels. Key `manifest.json` fields:
 
 ## Next
 
-- #21 built the app (`apps/grid-demo`: touch grid, `designWidth` 320, div/image assets, not text)
-  and the client's `rpk_push` path (type 20 + mass upload type `0x40`); the hardware outcome is
-  the measured section above — the band install service errors (`status: 1`) on this watch.
-- Recovering the watch's real install path means capturing a Mi Fitness app install (phone + a
-  BT capture); the band protocol alone does not register an app on this firmware. The Redmi
-  Watch 5 Active is **not** in Xiaomi's tested-device list (RW4/RW6, Band 9/10, Watch S4/S5).
+- #21 built the app (`apps/grid-demo`) and the client's `rpk_push` path (type 20 + mass upload
+  type `0x40`); the band install service errors (`status: 1`) on this watch.
+- **No alternate BLE path.** App management (`app_run`, `list_app`, `app_fat_run_now`,
+  `kvdb_debug`) is RT-Thread shell commands (UART console), not SPP — no app can run over SPP.
+- The real install path is Mi Fitness's own (app-store / Interconnect); recovering it needs a
+  Mi Fitness app install captured over BT. The Redmi Watch 5 Active is not in Xiaomi's
+  tested-device list (RW4/RW6, Band 9/10, Watch S4/S5).

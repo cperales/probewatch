@@ -21,6 +21,7 @@ from mass_transfer import (
     mass_push,
     mass_upload_command,
     rpk_install_command,
+    rpk_list_command,
     rpk_push,
     watchface_preinstall_bytes,
     watchface_push,
@@ -1041,6 +1042,13 @@ class TestMassPush:
         assert cmd.rpk.rpkInfo.size == 12345
         assert MASS_UPLOAD_RPK == 64
 
+    def test_rpk_list_command_is_empty_20_0(self):
+        """20/0 list carries no rpk payload, matching Gadgetbridge requestRpkList."""
+        cmd = rpk_list_command()
+        assert cmd.type == 20 and cmd.subtype == 0
+        assert not cmd.rpk.HasField("rpkList")
+        assert not cmd.rpk.HasField("rpkInfo")
+
     @staticmethod
     def _fake_wait_for_rpk(chunk_size=4096, install_cmd=0):
         def wait(ctype, subtype, timeout=10):
@@ -1086,6 +1094,22 @@ class TestMassPush:
         rpk_push(w, b"\x00" * 100, "com.x.y", 1)
         parsed = [parse_v2(f) for f in sent]
         # only the 20/1 install command went out; no 22/0 arm, no data chunks
+        assert len(parsed) == 1
+        assert parsed[0][2][0] & 0x0F == CH_PROTOBUF
+
+    def test_rpk_push_aborts_on_top_level_status(self, monkeypatch):
+        """The Redmi Watch 5 Active refuses 20/1 with Command.status != 0 and no RpkInstallStart;
+        that must also abort before the upload instead of streaming into a rejected install."""
+
+        def wait(ctype, subtype, timeout=10):
+            if ctype == 20 and subtype == 1:
+                return xiaomi_pb2.Command(type=20, subtype=1, status=1)
+            return None
+
+        w, sent = self._make_watch()
+        monkeypatch.setattr(w, "wait_for", wait)
+        rpk_push(w, b"\x00" * 100, "com.x.y", 1)
+        parsed = [parse_v2(f) for f in sent]
         assert len(parsed) == 1
         assert parsed[0][2][0] & 0x0F == CH_PROTOBUF
 
